@@ -1,0 +1,334 @@
+<script setup>
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useAppStore } from '@/stores/app'
+import { useUserStore } from '@/stores/user'
+import LIcon from '@/components/LIcon.vue'
+
+const route = useRoute()
+const router = useRouter()
+const appStore = useAppStore()
+const userStore = useUserStore()
+
+const navGroups = computed(() => {
+  const newsItems = [
+    { to: '/news', title: '新闻公告', icon: 'Megaphone' },
+    ...(userStore.isLoggedIn ? [{ to: '/news/my', title: '我的新闻', icon: 'FileText' }] : []),
+    ...(userStore.canReview ? [{ to: '/news/review', title: '审核待办', icon: 'ListTodo' }] : []),
+    ...(userStore.isAdmin ? [{ to: '/news/manage', title: '新闻管理', icon: 'ShieldCheck' }] : [])
+  ]
+  return [
+    {
+      label: '概览',
+      items: [
+        { to: '/home', title: '主页', icon: 'House' },
+        { to: '/search', title: '全局搜索', icon: 'Search' }
+      ]
+    },
+    {
+      label: '新闻公告',
+      items: newsItems
+    },
+    {
+      label: '我的服务',
+      items: [
+        { to: '/profile', title: '个人空间', icon: 'UserRound' },
+        { to: '/messages', title: '消息通知', icon: 'Bell', badge: 'unread' },
+        { to: '/comprehensive', title: '综测成绩通知', icon: 'Trophy' },
+        { to: '/survey', title: '问卷调查系统', icon: 'ClipboardList' }
+      ]
+    },
+    {
+      label: '组织治理',
+      items: [
+        { to: '/manage', title: '管理空间', icon: 'ShieldCheck' },
+        ...(userStore.isAdmin ? [{ to: '/evaluation/manage', title: '综测管理', icon: 'Trophy' }] : [])
+      ]
+    }
+  ]
+})
+
+const isActive = (item) => route.path === item.to || route.path.startsWith(item.to + '/')
+
+const onLogout = async () => {
+  await userStore.logout()
+  router.push('/login')
+}
+</script>
+
+<template>
+  <aside class="sidebar" :class="{ 'sidebar--collapsed': appStore.sidebarCollapsed }">
+    <!-- Logo -->
+    <router-link to="/home" class="sidebar__logo" title="一站式学生社区">
+      <span class="sidebar__logo-mark">
+        <svg viewBox="0 0 32 32" width="22" height="22">
+          <path d="M6 23c4-12 16-12 20 0" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" />
+          <circle cx="16" cy="10.5" r="3.2" fill="#fff" />
+        </svg>
+      </span>
+      <span v-show="!appStore.sidebarCollapsed" class="sidebar__logo-text">
+        一站式学生社区
+        <small>ONE-STOP CAMPUS</small>
+      </span>
+    </router-link>
+
+    <!-- 导航 -->
+    <nav class="sidebar__nav">
+      <div v-for="group in navGroups" :key="group.label" class="sidebar__group">
+        <p v-show="!appStore.sidebarCollapsed" class="sidebar__group-label">{{ group.label }}</p>
+        <router-link
+          v-for="item in group.items"
+          :key="item.to"
+          :to="item.to"
+          class="sidebar__item"
+          :class="{ 'is-active': isActive(item) }"
+          :title="item.title"
+        >
+          <span class="sidebar__icon">
+            <LIcon :name="item.icon" :size="19" />
+            <i
+              v-if="item.badge === 'unread' && userStore.unreadCount > 0"
+              class="sidebar__dot"
+            ></i>
+          </span>
+          <span v-show="!appStore.sidebarCollapsed" class="sidebar__title">{{ item.title }}</span>
+          <span
+            v-if="item.badge === 'unread' && userStore.unreadCount > 0 && !appStore.sidebarCollapsed"
+            class="sidebar__count"
+          >{{ userStore.unreadCount }}</span>
+        </router-link>
+      </div>
+    </nav>
+
+    <!-- 底部 -->
+    <div class="sidebar__footer">
+      <div class="sidebar__user" :title="userStore.profile.name">
+        <span class="sidebar__avatar">{{ userStore.profile.avatarText }}</span>
+        <span v-show="!appStore.sidebarCollapsed" class="sidebar__user-info">
+          <b>{{ userStore.profile.name }}</b>
+          <small>{{ userStore.user?.roleLabels?.[0] || '未登录' }}</small>
+        </span>
+      </div>
+      <button class="sidebar__collapse" title="退出登录" @click="onLogout">
+        <LIcon name="LogOut" :size="17" />
+      </button>
+      <button
+        class="sidebar__collapse"
+        :title="appStore.sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+        @click="appStore.toggleSidebar()"
+      >
+        <LIcon name="PanelLeft" :size="17" />
+      </button>
+    </div>
+  </aside>
+</template>
+
+<style scoped>
+.sidebar {
+  width: var(--sidebar-w);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  transition: width 0.22s ease;
+  overflow: hidden;
+}
+
+.sidebar--collapsed {
+  width: var(--sidebar-w-collapsed);
+}
+
+/* Logo */
+.sidebar__logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--header-h);
+  padding: 0 16px;
+  flex-shrink: 0;
+}
+
+.sidebar__logo-mark {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--grad);
+  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.35);
+  flex-shrink: 0;
+}
+
+.sidebar__logo-text {
+  display: flex;
+  flex-direction: column;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.sidebar__logo-text small {
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 1.6px;
+  color: var(--text-3);
+}
+
+/* 导航 */
+.sidebar__nav {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 10px;
+}
+
+.sidebar__group + .sidebar__group {
+  margin-top: 14px;
+}
+
+.sidebar__group-label {
+  font-size: 11.5px;
+  color: var(--text-3);
+  padding: 6px 10px;
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+
+.sidebar__item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-size: 14px;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.sidebar__item:hover {
+  background: var(--panel-soft);
+  color: var(--text-1);
+}
+
+.sidebar__item.is-active {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.sidebar__icon {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+}
+
+.sidebar__dot {
+  position: absolute;
+  top: -1px;
+  right: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+  border: 2px solid var(--panel);
+  box-sizing: content-box;
+}
+
+.sidebar__count {
+  margin-left: auto;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+}
+
+/* 底部 */
+.sidebar__footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.sidebar__user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sidebar__avatar {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--grad);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.sidebar__user-info {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.sidebar__user-info b {
+  font-size: 13.5px;
+}
+
+.sidebar__user-info small {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.sidebar__collapse {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sidebar__collapse:hover {
+  background: var(--panel-soft);
+  color: var(--primary);
+}
+
+.sidebar--collapsed .sidebar__logo {
+  justify-content: center;
+  padding: 0;
+}
+
+.sidebar--collapsed .sidebar__item {
+  justify-content: center;
+  padding: 10px 0;
+}
+
+.sidebar--collapsed .sidebar__footer {
+  flex-direction: column;
+}
+</style>
