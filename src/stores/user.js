@@ -1,0 +1,68 @@
+import { defineStore } from 'pinia'
+import { fetchMe, login as apiLogin, logout as apiLogout } from '@/api/auth'
+import { mockMessages } from '@/mock/messages'
+
+/**
+ * 用户状态：登录信息来自后端 /api/auth/me，消息仍为本地演示数据。
+ */
+export const useUserStore = defineStore('user', {
+  state: () => ({
+    user: null,
+    loaded: false,
+    messages: mockMessages()
+  }),
+  getters: {
+    isLoggedIn: (s) => !!s.user,
+    authorities: (s) => s.user?.authorities ?? [],
+    isAdmin() {
+      return this.authorities.includes('ROLE_ADMIN') || this.authorities.includes('ROLE_SUPER_ADMIN')
+    },
+    isSuperAdmin() {
+      return this.authorities.includes('ROLE_SUPER_ADMIN')
+    },
+    canReview() {
+      return ['ROLE_STUDENT', 'ROLE_TEACHER', 'ROLE_SCHOOL_LEADER'].some((r) =>
+        this.authorities.includes(r)
+      )
+    },
+    profile: (s) => ({
+      name: s.user?.name || '未登录',
+      role: s.user ? `${s.user.roleLabels.join(' / ')} · 学生社区` : '未登录',
+      college: '信息科学与工程学院',
+      studentId: s.user?.username || '—',
+      avatarText: s.user?.avatarText || '?'
+    }),
+    unreadCount: (s) => s.messages.filter((m) => !m.read).length
+  },
+  actions: {
+    async fetchMe() {
+      try {
+        this.user = await fetchMe()
+      } catch {
+        this.user = null
+      } finally {
+        this.loaded = true
+      }
+    },
+    async login(username, password) {
+      this.user = await apiLogin({ username, password })
+      this.loaded = true
+      return this.user
+    },
+    async logout() {
+      try {
+        await apiLogout()
+      } catch {
+        // 忽略退出失败，前端仍清理本地状态
+      }
+      this.user = null
+    },
+    markRead(id) {
+      const msg = this.messages.find((m) => m.id === id)
+      if (msg) msg.read = true
+    },
+    markAllRead() {
+      this.messages.forEach((m) => (m.read = true))
+    }
+  }
+})
