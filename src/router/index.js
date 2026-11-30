@@ -131,6 +131,12 @@ const routes = [
     meta: { title: '登录', hidden: true }
   },
   {
+    path: '/change-password',
+    name: 'change-password',
+    component: () => import('@/views/ChangePasswordView.vue'),
+    meta: { title: '修改密码', requiresAuth: true, hidden: true }
+  },
+  {
     path: '/:pathMatch(.*)*',
     name: 'not-found',
     component: () => import('@/views/NotFoundView.vue'),
@@ -151,6 +157,10 @@ router.beforeEach(async (to) => {
   }
   if (to.meta.requiresAuth && !userStore.isLoggedIn) {
     return { name: 'login', query: { redirect: to.fullPath } }
+  }
+  // 首次登录未改密：除改密页外一律锁在改密页（服务端同样会拦截其它接口）。
+  if (userStore.isLoggedIn && userStore.mustChangePassword && to.name !== 'change-password') {
+    return { name: 'change-password', query: { redirect: to.fullPath } }
   }
   if (to.meta.roles?.length && !to.meta.roles.some((r) => userStore.authorities.includes(r))) {
     return { name: 'home' }

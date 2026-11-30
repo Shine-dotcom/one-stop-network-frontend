@@ -9,10 +9,80 @@ import http from './http'
 export const listStudents = () => http.get('/evaluation/students')
 export const createStudent = (data) => http.post('/evaluation/students', data)
 export const updateStudent = (id, data) => http.put(`/evaluation/students/${id}`, data)
+/** 网页端手动新增学生：创建账号（账号=学号）+ 档案 + 默认普通学生角色，字段与 Excel 导入一致。 */
+export const createStudentManually = (data) => http.post('/evaluation/students/manual', data)
+/** 网页端编辑学生档案：学号与关联账号不可更换，已有申报的学生不允许改班级。 */
+export const updateStudentManually = (id, data) => http.put(`/evaluation/students/${id}/manual`, data)
+
+// ---------------- 师生档案 · 教师 ----------------
+export const listTeachers = () => http.get('/evaluation/teachers')
+export const getTeacher = (id) => http.get(`/evaluation/teachers/${id}`)
+/** 手动新增教师：创建账号（账号=工号，角色普通老师）+ 教师档案。 */
+export const createTeacherManually = (data) => http.post('/evaluation/teachers/manual', data)
+export const updateTeacherManually = (id, data) => http.put(`/evaluation/teachers/${id}/manual`, data)
+/** 停用 / 启用教师：只停用账号与在册标记，档案保留。 */
+export const toggleTeacherActive = (id, active, reason) =>
+  http.post(`/evaluation/teachers/${id}/active`, { active, reason })
+export const teacherTemplateUrl = '/api/evaluation/teachers/import/template'
+export const previewTeacherImport = (file, params) => {
+  const form = new FormData()
+  form.append('file', file)
+  return http.post('/evaluation/teachers/import/preview', form, {
+    params,
+    timeout: 60000,
+    headers: { 'Content-Type': 'multipart/form-data' }
+  })
+}
+export const listTeacherImportBatches = () => http.get('/evaluation/teachers/import/batches')
+export const getTeacherImportBatch = (id) => http.get(`/evaluation/teachers/import/batches/${id}`)
+export const confirmTeacherImport = (id, data) =>
+  http.post(`/evaluation/teachers/import/batches/${id}/confirm`, data)
+/** 撤销已入库的教师导入。 */
+export const previewTeacherImportRollback = (id) =>
+  http.get(`/evaluation/teachers/import/batches/${id}/rollback-preview`)
+export const rollbackTeacherImport = (id, reason) =>
+  http.post(`/evaluation/teachers/import/batches/${id}/rollback`, { reason })
 /** 毕业冻结：立即生效，冻结后学生端申报入口禁用，服务端提交接口同步拦截。 */
 export const freezeStudent = (id, reason) => http.post(`/evaluation/students/${id}/freeze`, { reason })
 /** 管理员手动解冻（延期毕业、复学等），原因必填并写入审计日志。 */
 export const unfreezeStudent = (id, reason) => http.post(`/evaluation/students/${id}/unfreeze`, { reason })
+
+// ---------------- 学生名单导入（仅管理员） ----------------
+/** 标准模板下载地址（固定 8 列表头，不允许自定义列名）。 */
+export const studentRosterTemplateUrl = '/api/evaluation/roster/template'
+/** 上传并逐行校验：只返回预览，不写库；失败行不入库。 */
+export const previewStudentRoster = (file, params) => {
+  const form = new FormData()
+  form.append('file', file)
+  return http.post('/evaluation/roster/preview', form, {
+    params,
+    timeout: 60000,
+    headers: { 'Content-Type': 'multipart/form-data' }
+  })
+}
+export const listStudentImports = () => http.get('/evaluation/roster/imports')
+export const getStudentImport = (id) => http.get(`/evaluation/roster/imports/${id}`)
+/** 确认入库；全量覆盖需 confirmFullOverwrite=true（前端二次确认后提交）。 */
+export const confirmStudentImport = (id, data) =>
+  http.post(`/evaluation/roster/imports/${id}/confirm`, data)
+export const cancelStudentImport = (id, reason) =>
+  http.post(`/evaluation/roster/imports/${id}/cancel`, { reason })
+/** 撤销已入库的学生导入：预检会删除/恢复多少条，以及是否被拒绝。 */
+export const previewStudentImportRollback = (id) => http.get(`/evaluation/roster/imports/${id}/rollback-preview`)
+export const rollbackStudentImport = (id, reason) =>
+  http.post(`/evaluation/roster/imports/${id}/rollback`, { reason })
+/** 学院-专业-班级字典：导入时必须是已有字典项。 */
+export const studentRosterDictionary = () => http.get('/evaluation/roster/dictionary')
+export const addStudentOrgUnit = (data) => http.post('/evaluation/roster/dictionary', data)
+/** 学生角色权限等级：导入即创建默认角色，后续仅辅导员/超管可调整。 */
+export const listStudentRoles = () => http.get('/evaluation/students/roles')
+export const getStudentRole = (id) => http.get(`/evaluation/students/${id}/role`)
+export const updateStudentRole = (id, data) => http.put(`/evaluation/students/${id}/role`, data)
+
+/** 管理员把学生账号重置为初始密码（123456），下次登录强制修改。 */
+export const resetStudentPassword = (id) => http.post(`/evaluation/roster/students/${id}/password/reset`)
+/** 管理员把教师账号重置为初始密码（123456），下次登录强制修改。 */
+export const resetTeacherPassword = (id) => http.post(`/evaluation/teachers/${id}/password/reset`)
 
 // ---------------- 申报周期 ----------------
 export const listPeriods = () => http.get('/evaluation/periods')

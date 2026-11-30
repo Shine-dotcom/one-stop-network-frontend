@@ -12,6 +12,14 @@ const userStore = useUserStore()
     <AppSidebar />
     <div class="layout__main">
       <AppHeader />
+      <div v-if="userStore.mustChangePassword" class="pwd-banner">
+        <LIcon name="KeyRound" :size="17" />
+        <div class="pwd-banner__main">
+          <b>首次登录请先修改初始密码</b>
+          <span>系统生成的初始密码（123456）仅供首次登录使用，修改后其它功能才会开放。</span>
+        </div>
+        <router-link class="btn btn--outline btn--sm" :to="{ name: 'change-password' }">去修改</router-link>
+      </div>
       <!-- 登录后立即展示冻结提示：账号仍可查看历史结果，但所有申报入口禁用。 -->
       <div v-if="userStore.frozen" class="frozen-banner">
         <LIcon name="Lock" :size="17" />
@@ -60,6 +68,27 @@ const userStore = useUserStore()
   border-radius: 10px;
   background: var(--danger-soft);
   color: var(--danger);
+}
+
+.pwd-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 24px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--primary-soft-2);
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.pwd-banner__main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+  line-height: 1.55;
 }
 
 .frozen-banner__main {

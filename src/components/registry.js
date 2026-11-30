@@ -84,5 +84,10 @@ export {
   Square,
   History,
   Stamp,
-  Save
+  Save,
+  FileSpreadsheet,
+  ScanLine,
+  School,
+  CircleAlert,
+  TriangleAlert
 } from 'lucide-vue-next'

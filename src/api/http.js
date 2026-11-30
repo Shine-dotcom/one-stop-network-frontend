@@ -23,6 +23,16 @@ http.interceptors.response.use(
   },
   (err) => {
     const url = err.config?.url || ''
+    // 首次登录未改密：服务端对除改密外的接口返回 403 + PASSWORD_CHANGE_REQUIRED，这里统一跳转改密页。
+    if (
+      err.response?.status === 403 &&
+      (err.response?.data?.codes || []).includes('PASSWORD_CHANGE_REQUIRED') &&
+      !url.includes('/auth/password')
+    ) {
+      const redirect = encodeURIComponent(window.location.pathname + window.location.search)
+      window.location.href = `/change-password?redirect=${redirect}`
+      return Promise.reject(new Error(err.response?.data?.message || '请先修改初始密码'))
+    }
     if (
       err.response?.status === 401 &&
       !url.includes('/auth/login') &&

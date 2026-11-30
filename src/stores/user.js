@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { fetchMe, login as apiLogin, logout as apiLogout } from '@/api/auth'
+import { fetchMe, login as apiLogin, logout as apiLogout, changePassword as apiChangePassword } from '@/api/auth'
 import { mockMessages } from '@/mock/messages'
 
 /**
@@ -31,6 +31,8 @@ export const useUserStore = defineStore('user', {
     },
     /** 账号是否已冻结：登录响应与 /api/auth/me 都带该标识，页面据此隐藏/置灰申报入口。 */
     frozen: (s) => Boolean(s.user?.frozen),
+    /** 首次登录 / 密码被重置：未改密前前端把用户锁在改密页。 */
+    mustChangePassword: (s) => Boolean(s.user?.mustChangePassword),
     frozenMessage: (s) => s.user?.frozenMessage || '账号已冻结，无法申报',
     frozenReason: (s) => s.user?.frozenReason || '',
     profile: (s) => ({
@@ -64,6 +66,11 @@ export const useUserStore = defineStore('user', {
         // 忽略退出失败，前端仍清理本地状态
       }
       this.user = null
+    },
+    /** 修改密码后刷新本地用户，mustChangePassword 会被清掉。 */
+    async changePassword(data) {
+      this.user = await apiChangePassword(data)
+      return this.user
     },
     markRead(id) {
       const msg = this.messages.find((m) => m.id === id)

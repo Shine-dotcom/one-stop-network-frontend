@@ -1,13 +1,15 @@
 <script setup>
 /**
  * 综测管理页（管理员）
- * 四个分区：申报周期 / 学生档案 / 申报审核 / 计算任务。
+ * 四个分区：申报周期 / 师生档案 / 申报审核 / 计算任务。
  * 所有数据来自 @/api/evaluation 真实接口，无 mock。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import LIcon from '@/components/LIcon.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import GradeImportPanel from './GradeImportPanel.vue'
+import StudentRosterPanel from './StudentRosterPanel.vue'
+import TeacherProfilePanel from './TeacherProfilePanel.vue'
 import {
   archivePeriod,
   auditArchives as fetchAuditArchives,
@@ -17,7 +19,7 @@ import {
   closePeriod,
   createPeriod,
   createSchoolWidePeriods,
-  createStudent,
+  createStudentManually,
   createSubmissionExport,
   downloadSubmissionExport,
   exportAuditLogs,
@@ -25,6 +27,7 @@ import {
   extendPeriod,
   freezeStudent,
   getAuditLog,
+  getStudentRole,
   getWatermarkStyle,
   listAuditAccessLogs,
   listAuditLogs,
@@ -33,7 +36,9 @@ import {
   listPeriodClasses,
   listPeriods,
   listRejectionReasons,
+  listStudentRoles,
   listStudents,
+  listTeachers,
   listSubmissionExportLogs,
   listSubmissions,
   listTasks,
@@ -43,12 +48,17 @@ import {
   previewRecalculate,
   recalculate,
   retryTask,
+  resetStudentPassword,
+  resetTeacherPassword,
   reviewSubmission,
   startSubmissionReview,
+  studentRosterDictionary,
   submissionExportMeta,
   submissionTransitions,
   updatePeriod,
-  updateStudent,
+  updateStudentManually,
+  updateStudentRole,
+  updateTeacherManually,
   updateWatermarkStyle,
   unfreezeStudent,
   withdrawSubmissionReview
@@ -171,7 +181,8 @@ const gradePanelKey = ref(0)
 const tabs = [
   { key: 'grades', label: '成绩导入', icon: 'FileText' },
   { key: 'periods', label: '申报周期', icon: 'CalendarDays' },
-  { key: 'students', label: '学生档案', icon: 'GraduationCap' },
+  { key: 'roster', label: '学生导入', icon: 'Upload' },
+  { key: 'students', label: '师生档案', icon: 'GraduationCap' },
   { key: 'submissions', label: '申报审核', icon: 'ClipboardList' },
   { key: 'calc', label: '计算任务', icon: 'BarChart3' },
   { key: 'watermark', label: '水印设置', icon: 'Stamp' },
@@ -460,23 +471,160 @@ const archiveCurrentPeriod = async (period) => {
 }
 
 /* ========================================================
-   二、学生档案
+   二、师生档案（学生档案 + 教师档案）
    ======================================================== */
+/** 师生档案二级分区：学生 / 教师。 */
+const archiveKind = ref('students')
+const teacherReloadKey = ref(0)
+const teachers = ref([])
+const teachersLoading = ref(false)
+const teacherPanelRef = ref(null)
+
 const students = ref([])
 const studentsLoading = ref(false)
 const studentModal = ref(false)
 const editingStudentId = ref(null)
 const studentSubmitting = ref(false)
-const studentForm = reactive({ userId: '', studentNumber: '', className: '', graduatedFrozen: false })
+const studentForm = reactive({
+  studentNumber: '',
+  studentName: '',
+  gender: '男',
+  college: '',
+  major: '',
+  className: '',
+  enrollmentYear: new Date().getFullYear(),
+  phone: '',
+  remark: ''
+})
+
+/** 学院-专业-班级字典：手动新增学生与 Excel 导入共用同一套字典项。 */
+const studentDict = ref({ colleges: [] })
+const dictColleges = computed(() => studentDict.value.colleges || [])
+const dictMajors = computed(
+  () => dictColleges.value.find((item) => item.name === studentForm.college)?.majors || []
+)
+const dictClasses = computed(
+  () => dictMajors.value.find((item) => item.name === studentForm.major)?.classes || []
+)
+
+const loadStudentDictionary = async () => {
+  try {
+    studentDict.value = (await studentRosterDictionary()) || { colleges: [] }
+  } catch {
+    studentDict.value = { colleges: [] }
+  }
+}
+
+const onCollegeChange = () => {
+  studentForm.major = ''
+  studentForm.className = ''
+}
+
+const onMajorChange = () => {
+  studentForm.className = ''
+}
+
+/**
+ * 学生角色权限等级：名单导入即创建默认“普通学生”，进入班委 / 院学生会 / 校学生会后
+ * 由辅导员（管理员）或超管在档案中调整；学生本人与普通老师无权修改。
+ */
+const studentRoles = ref({})
+const roleModal = ref(null)
 
 const loadStudents = async () => {
   studentsLoading.value = true
   try {
     students.value = await listStudents()
+    await loadStudentRoles()
   } catch (error) {
     notifyError(error)
   } finally {
     studentsLoading.value = false
+  }
+}
+
+const loadTeachers = async () => {
+  teachersLoading.value = true
+  try {
+    teachers.value = (await listTeachers()) || []
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    teachersLoading.value = false
+  }
+}
+
+const switchArchiveKind = (kind) => {
+  archiveKind.value = kind
+  if (kind === 'teachers') loadTeachers()
+  else loadStudents()
+}
+const openTeacherForm = (teacher = null) => teacherPanelRef.value?.openForm(teacher)
+const toggleTeacher = (teacher) => teacherPanelRef.value?.toggleActive(teacher)
+
+/** 把账号重置为初始密码 123456，下次登录强制修改。 */
+const resetPassword = async (kind, item) => {
+  const label = kind === 'teacher' ? item.employeeNo : item.studentNumber
+  const name = kind === 'teacher' ? item.name : studentRoles.value[item.id]?.studentName
+  if (!window.confirm(`确认把「${label} ${name || ''}」的密码重置为初始密码 123456？该账号下次登录必须先修改密码。`)) return
+  try {
+    if (kind === 'teacher') await resetTeacherPassword(item.id)
+    else await resetStudentPassword(item.id)
+    notify('success', '已将账号密码重置为 123456，该账号下次登录须修改密码')
+  } catch (error) {
+    notifyError(error)
+  }
+}
+const onTeacherChanged = async () => {
+  teacherReloadKey.value += 1
+  await loadTeachers()
+}
+
+const loadStudentRoles = async () => {  try {
+    const rows = await listStudentRoles()
+    const map = {}
+    for (const row of rows || []) map[row.studentId] = row
+    studentRoles.value = map
+  } catch {
+    // 角色接口不可用时不阻断档案列表，仅折叠角色列。
+    studentRoles.value = {}
+  }
+}
+
+const roleLabelOf = (studentId) => studentRoles.value[studentId]?.roleLabel || '普通学生'
+const roleLevelOf = (studentId) => studentRoles.value[studentId]?.level || 1
+
+const openRoleModal = async (student) => {
+  try {
+    const role = await getStudentRole(student.id)
+    roleModal.value = {
+      student,
+      role,
+      roleCode: role.roleCode,
+      remark: '',
+      saving: false
+    }
+  } catch (error) {
+    notifyError(error)
+  }
+}
+
+const submitRole = async () => {
+  const state = roleModal.value
+  if (!state || state.saving) return
+  state.saving = true
+  try {
+    const updated = await updateStudentRole(state.student.id, {
+      roleCode: state.roleCode,
+      remark: state.remark.trim()
+    })
+    studentRoles.value = { ...studentRoles.value, [updated.studentId]: updated }
+    notify('success', `角色权限等级已调整为「${updated.roleLabel}」，变更已写入审计日志`)
+    roleModal.value = null
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    if (roleModal.value) roleModal.value.saving = false
   }
 }
 
@@ -529,34 +677,53 @@ const openFreezeLogs = async (student) => {
   }
 }
 
-const openStudentModal = (student = null) => {
+const openStudentModal = async (student = null) => {
   editingStudentId.value = student ? student.id : null
-  studentForm.userId = student ? student.userId : ''
   studentForm.studentNumber = student?.studentNumber || ''
+  studentForm.studentName = student ? studentRoles.value[student.id]?.studentName || '' : ''
+  studentForm.gender = student?.gender || '男'
+  studentForm.college = student?.college || ''
+  studentForm.major = student?.major || ''
   studentForm.className = student?.className || ''
-  studentForm.graduatedFrozen = student ? Boolean(student.graduatedFrozen) : false
+  studentForm.enrollmentYear = student?.enrollmentYear || new Date().getFullYear()
+  studentForm.phone = student?.phone || ''
+  studentForm.remark = ''
   studentModal.value = true
+  if (!studentDict.value.colleges.length) await loadStudentDictionary()
 }
 
 const submitStudent = async () => {
-  const userId = Number(studentForm.userId)
-  if (!Number.isInteger(userId) || userId <= 0) return notify('error', 'userId 必须是正整数（关联现有用户）')
-  const studentNumber = studentForm.studentNumber.trim()
-  const className = studentForm.className.trim()
-  if (!studentNumber) return notify('error', '学号不能为空')
-  if (!className) return notify('error', '班级不能为空')
+  if (studentSubmitting.value) return
+  if (!studentForm.studentNumber.trim()) return notify('error', '学号不能为空')
+  if (!studentForm.studentName.trim()) return notify('error', '姓名不能为空')
+  if (!studentForm.college) return notify('error', '请选择学院')
+  if (!studentForm.major) return notify('error', '请选择专业')
+  if (!studentForm.className) return notify('error', '请选择班级')
+  const year = Number(studentForm.enrollmentYear)
+  if (!Number.isInteger(year) || year < 1900 || year > 2100)
+    return notify('error', '入学年份请填写 1900~2100 之间的 4 位年份')
 
   studentSubmitting.value = true
   try {
     const payload = {
-      userId,
-      studentNumber,
-      className,
-      graduatedFrozen: Boolean(studentForm.graduatedFrozen)
+      studentNumber: studentForm.studentNumber.trim(),
+      studentName: studentForm.studentName.trim(),
+      gender: studentForm.gender,
+      college: studentForm.college,
+      major: studentForm.major,
+      className: studentForm.className,
+      enrollmentYear: year,
+      phone: studentForm.phone.trim(),
+      remark: studentForm.remark.trim()
     }
-    if (editingStudentId.value) await updateStudent(editingStudentId.value, payload)
-    else await createStudent(payload)
-    notify('success', editingStudentId.value ? '学生档案已更新' : '学生档案已创建')
+    if (editingStudentId.value) await updateStudentManually(editingStudentId.value, payload)
+    else await createStudentManually(payload)
+    notify(
+      'success',
+      editingStudentId.value
+        ? '学生档案已更新，变更已写入审计日志'
+        : '学生已新增：登录账号为学号，默认角色为普通学生'
+    )
     studentModal.value = false
     await loadStudents()
   } catch (error) {
@@ -1429,6 +1596,7 @@ const withdrawReview = async (item) => {
 const switchTab = (key) => {
   tab.value = key
   if (key === 'grades') return
+  if (key === 'roster') return
   if (key === 'periods') loadPeriods()
   else if (key === 'students') loadStudents()
   else if (key === 'submissions') openSubmissionsTab()
@@ -1484,7 +1652,7 @@ onMounted(() => {
     <div class="eval__head">
       <div>
         <h2>综测管理</h2>
-        <p class="text-3 text-sm">成绩导入、申报周期、学生档案、申报审核与计算任务统一管理（管理员）</p>
+        <p class="text-3 text-sm">成绩导入、申报周期、师生档案、申报审核与计算任务统一管理（管理员）</p>
       </div>
       <button class="btn btn--outline btn--sm" @click="refreshCurrent">刷新当前分区</button>
     </div>
@@ -1633,14 +1801,107 @@ onMounted(() => {
       </div>
     </section>
 
-    <!-- ================= 2. 学生档案 ================= -->
-    <section v-if="tab === 'students'" class="card">
+    <!-- ================= 1.5 学生名单批量导入（仅管理员） ================= -->
+    <StudentRosterPanel v-if="tab === 'roster'" />
+
+    <!-- ================= 2. 师生档案（学生 + 教师） ================= -->
+    <section v-if="tab === 'students'" class="eval__archive-bar">
+      <div class="segmented eval__sub-tabs">
+        <button
+          v-for="item in [{ key: 'students', label: '学生档案' }, { key: 'teachers', label: '教师档案' }]"
+          :key="item.key"
+          class="segmented__item"
+          :class="{ 'is-active': archiveKind === item.key }"
+          @click="switchArchiveKind(item.key)"
+        >
+          <LIcon :name="item.key === 'students' ? 'Users' : 'Contact'" :size="15" />
+          {{ item.label }}
+        </button>
+      </div>
+      <span class="text-3 text-xs">
+        {{ archiveKind === 'students'
+          ? `在册学生 ${students.length} 人 · 导入或手动新增后自动创建账号与默认角色`
+          : `教师 ${teachers.length} 人 · 账号=工号，角色为普通老师` }}
+      </span>
+    </section>
+
+    <TeacherProfilePanel
+      v-if="tab === 'students' && archiveKind === 'teachers'"
+      ref="teacherPanelRef"
+      :reload-key="teacherReloadKey"
+      @changed="onTeacherChanged"
+    />
+
+    <section v-if="tab === 'students' && archiveKind === 'teachers'" class="card">
+      <header class="card__header">
+        <h3 class="card__title"><LIcon name="Contact" :size="17" /> 教师列表</h3>
+        <div class="eval__actions">
+          <button class="btn btn--outline btn--sm" @click="loadTeachers">刷新</button>
+          <button class="btn btn--primary btn--sm" @click="openTeacherForm()">
+            <LIcon name="Plus" :size="15" /> 手动新增教师
+          </button>
+        </div>
+      </header>
+      <div v-if="teachersLoading" class="eval__state">加载中…</div>
+      <div v-else-if="!teachers.length" class="eval__empty">
+        <EmptyState icon="Contact" title="暂无教师档案" hint="可手动新增或使用教师模板批量导入。" />
+      </div>
+      <div v-else class="eval__table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>工号</th><th>姓名</th><th>性别</th><th>学院</th><th>职称</th><th>职务</th>
+              <th>联系电话</th><th>邮箱</th><th>状态</th><th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="teacher in teachers" :key="teacher.id">
+              <td class="fw-6">{{ teacher.employeeNo }}</td>
+              <td>{{ teacher.name || '—' }}</td>
+              <td>{{ teacher.gender || '—' }}</td>
+              <td class="text-xs">{{ teacher.college || '—' }}</td>
+              <td>{{ teacher.title || '—' }}</td>
+              <td>{{ teacher.position || '—' }}</td>
+              <td class="text-xs">{{ teacher.phone || '—' }}</td>
+              <td class="text-xs">{{ teacher.email || '—' }}</td>
+              <td>
+                <span class="badge" :class="teacher.rosterActive ? 'badge--success' : 'badge--warning'">
+                  {{ teacher.rosterActive ? '在册' : '已停用' }}
+                </span>
+              </td>
+              <td>
+                <div class="eval__actions">
+                  <button class="btn btn--outline btn--sm" :disabled="!teacher.canEdit" @click="openTeacherForm(teacher)">
+                    <LIcon name="SquarePen" :size="14" /> 编辑
+                  </button>
+                  <button
+                    class="btn btn--ghost btn--sm"
+                    :class="{ eval__danger: teacher.rosterActive }"
+                    @click="toggleTeacher(teacher)"
+                  >
+                    {{ teacher.rosterActive ? '停用' : '恢复' }}
+                  </button>
+                  <button class="btn btn--ghost btn--sm" title="重置为初始密码 123456" @click="resetPassword('teacher', teacher)">
+                    <LIcon name="KeyRound" :size="14" /> 重置密码
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section v-if="tab === 'students' && archiveKind === 'students'" class="card">
       <header class="card__header">
         <h3 class="card__title"><LIcon name="GraduationCap" :size="17" /> 学生档案</h3>
         <div class="eval__actions">
           <button class="btn btn--outline btn--sm" @click="loadStudents">刷新</button>
           <button class="btn btn--primary btn--sm" @click="openStudentModal()">
-            <LIcon name="Plus" :size="15" /> 新建学生
+            <LIcon name="Plus" :size="15" /> 手动新增学生
+          </button>
+          <button class="btn btn--outline btn--sm" @click="switchTab('roster')">
+            <LIcon name="Upload" :size="15" /> 批量导入
           </button>
         </div>
       </header>
@@ -1650,7 +1911,7 @@ onMounted(() => {
         <EmptyState
           icon="GraduationCap"
           title="暂无学生档案"
-          hint="综测学生需先关联现有用户（userId），再补充学号与班级。"
+          hint="可通过「批量导入」上传名单，或点击「手动新增学生」录入。"
         />
       </div>
       <div v-else class="eval__table-wrap">
@@ -1659,8 +1920,12 @@ onMounted(() => {
             <tr>
               <th>ID</th>
               <th>userId</th>
+              <th>姓名</th>
               <th>学号</th>
+              <th>学院</th>
+              <th>专业</th>
               <th>班级</th>
+              <th>角色权限等级</th>
               <th>账号状态</th>
               <th>冻结原因 / 时间</th>
               <th>操作</th>
@@ -1670,8 +1935,17 @@ onMounted(() => {
             <tr v-for="student in students" :key="student.id">
               <td>{{ student.id }}</td>
               <td>{{ student.userId }}</td>
+              <td>{{ studentRoles[student.id]?.studentName || '—' }}</td>
               <td class="fw-6">{{ student.studentNumber }}</td>
+              <td class="text-xs">{{ student.college || '—' }}</td>
+              <td class="text-xs">{{ student.major || '—' }}</td>
               <td>{{ student.className || '—' }}</td>
+              <td>
+                <span class="badge" :class="roleLevelOf(student.id) > 1 ? 'badge--primary' : 'badge--info'">
+                  L{{ roleLevelOf(student.id) }} · {{ roleLabelOf(student.id) }}
+                </span>
+                <span v-if="student.rosterActive === false" class="badge badge--warning">已移出在册</span>
+              </td>
               <td>
                 <span class="badge" :class="student.graduatedFrozen ? 'badge--danger' : 'badge--success'">
                   {{ student.graduatedFrozen ? '已冻结' : '正常' }}
@@ -1712,6 +1986,17 @@ onMounted(() => {
                   </button>
                   <button class="btn btn--ghost btn--sm" title="查看冻结/解冻审计记录" @click="openFreezeLogs(student)">
                     <LIcon name="History" :size="14" /> 冻结记录
+                  </button>
+                  <button
+                    v-if="studentRoles[student.id]?.canEdit !== false"
+                    class="btn btn--ghost btn--sm"
+                    title="调整角色权限等级（仅辅导员与超管）"
+                    @click="openRoleModal(student)"
+                  >
+                    <LIcon name="ShieldCheck" :size="14" /> 角色
+                  </button>
+                  <button class="btn btn--ghost btn--sm" title="重置为初始密码 123456" @click="resetPassword('student', student)">
+                    <LIcon name="KeyRound" :size="14" /> 重置密码
                   </button>
                 </div>
               </td>
@@ -2467,6 +2752,56 @@ onMounted(() => {
       </div>
     </div>
 
+    <!-- ================= 角色权限等级弹窗 ================= -->
+    <div v-if="roleModal" class="eval__mask" @click.self="roleModal = null">
+      <div class="eval__modal">
+        <header class="eval__modal-head">
+          <b>角色权限等级 · {{ roleModal.student.studentNumber }}</b>
+          <button class="btn btn--ghost btn--sm" @click="roleModal = null">关闭</button>
+        </header>
+        <div class="eval__modal-body">
+          <p class="text-3 text-xs">
+            学生名单导入时已自动创建角色（默认普通学生）。进入班委、院学生会或校学生会后在这里调整等级，
+            等级会同步账号权限并写入审计日志；成绩与历史申报数据不受影响。
+          </p>
+          <div class="eval__form-grid">
+            <label class="eval__field">
+              <span class="text-3 text-xs">当前等级</span>
+              <input class="input" :value="`L${roleModal.role.level} · ${roleModal.role.roleLabel}`" disabled />
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">调整为</span>
+              <select v-model="roleModal.roleCode" class="select">
+                <option v-for="item in roleModal.role.options" :key="item.code" :value="item.code">
+                  L{{ item.level }} · {{ item.label }}
+                </option>
+              </select>
+            </label>
+            <label class="eval__field" style="grid-column: 1 / -1">
+              <span class="text-3 text-xs">调整原因（写入审计日志）</span>
+              <textarea
+                v-model="roleModal.remark"
+                class="textarea"
+                rows="2"
+                maxlength="500"
+                placeholder="如：2026 年 9 月当选院学生会宣传部干事"
+              />
+            </label>
+          </div>
+          <p v-if="roleModal.role.updatedAt" class="text-3 text-xs">
+            最近调整：{{ formatDateTime(roleModal.role.updatedAt) }}
+            <template v-if="roleModal.role.updatedByName"> · {{ roleModal.role.updatedByName }}</template>
+          </p>
+        </div>
+        <footer class="eval__modal-actions">
+          <button class="btn btn--outline btn--sm" @click="roleModal = null">取消</button>
+          <button class="btn btn--primary btn--sm" :disabled="roleModal.saving" @click="submitRole">
+            {{ roleModal.saving ? '保存中…' : '保存等级' }}
+          </button>
+        </footer>
+      </div>
+    </div>
+
     <!-- ================= 学生弹窗 ================= -->
     <div v-if="studentModal" class="eval__mask" @click.self="studentModal = false">
       <div class="card eval__modal">
@@ -2477,29 +2812,67 @@ onMounted(() => {
         <div class="eval__modal-body">
           <div class="eval__form-grid">
             <label class="eval__field">
-              <span class="text-3 text-xs">userId *（关联现有用户）</span>
+              <span class="text-3 text-xs">学号 *</span>
               <input
-                v-model="studentForm.userId"
+                v-model="studentForm.studentNumber"
                 class="input"
-                type="number"
-                min="1"
-                step="1"
+                maxlength="20"
                 :disabled="Boolean(editingStudentId)"
-                placeholder="如 12"
+                placeholder="如 2023010101"
               />
             </label>
             <label class="eval__field">
-              <span class="text-3 text-xs">学号 *</span>
-              <input v-model="studentForm.studentNumber" class="input" placeholder="如 2023010101" />
+              <span class="text-3 text-xs">姓名 *</span>
+              <input v-model="studentForm.studentName" class="input" maxlength="64" placeholder="如 张三" />
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">性别 *</span>
+              <select v-model="studentForm.gender" class="select">
+                <option value="男">男</option>
+                <option value="女">女</option>
+              </select>
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">学院 *</span>
+              <select v-model="studentForm.college" class="select" @change="onCollegeChange">
+                <option value="">选择学院</option>
+                <option v-for="item in dictColleges" :key="item.name" :value="item.name">{{ item.name }}</option>
+              </select>
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">专业 *</span>
+              <select v-model="studentForm.major" class="select" :disabled="!studentForm.college" @change="onMajorChange">
+                <option value="">选择专业</option>
+                <option v-for="item in dictMajors" :key="item.name" :value="item.name">{{ item.name }}</option>
+              </select>
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">班级 *</span>
+              <select v-model="studentForm.className" class="select" :disabled="!studentForm.major">
+                <option value="">选择班级</option>
+                <option v-for="item in dictClasses" :key="item" :value="item">{{ item }}</option>
+              </select>
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">入学年份 *</span>
+              <input v-model.number="studentForm.enrollmentYear" class="input" type="number" min="1900" max="2100" step="1" />
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">联系电话（选填）</span>
+              <input v-model="studentForm.phone" class="input" maxlength="11" placeholder="11 位手机号" />
             </label>
             <label class="eval__field eval__field--wide">
-              <span class="text-3 text-xs">班级 *</span>
-              <input v-model="studentForm.className" class="input" placeholder="如 计算机2301" />
+              <span class="text-3 text-xs">备注（写入审计日志）</span>
+              <textarea v-model="studentForm.remark" class="textarea" rows="2" maxlength="500" placeholder="如：2026 级新生补录 / 转专业调整" />
             </label>
           </div>
-          <p v-if="editingStudentId" class="text-3 text-xs">学生关联用户不可更换。</p>
+          <p v-if="!dictClasses.length" class="text-3 text-xs">
+            当前字典没有可选班级。请先在「学生导入 → 学院-专业-班级字典」中新增，再回来录入。
+          </p>
           <p class="text-3 text-xs">
-            账号冻结/解冻请使用学生列表中的「冻结 / 解冻」操作：冻结即时停用申报入口，解冻需填写原因，两者都会写入审计日志。
+            保存后同时创建登录账号（账号=学号，初始密码由系统配置）与默认“普通学生”角色；
+            角色等级（班委 / 院学生会 / 校学生会）可在列表「角色」中调整。
+            <template v-if="editingStudentId">学号与关联账号不可更换，已有申报的学生不能更换班级。</template>
           </p>
           <div class="eval__modal-actions">
             <button class="btn btn--outline btn--sm" @click="studentModal = false">取消</button>
@@ -3184,6 +3557,25 @@ onMounted(() => {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* 师生档案二级分区（学生 / 教师） */
+.eval__archive-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.eval__sub-tabs {
+  flex-wrap: wrap;
+}
+
+.eval__sub-tabs .segmented__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .eval__table-wrap {

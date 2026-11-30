@@ -40,6 +40,12 @@ const submit = async () => {
   error.value = ''
   try {
     await userStore.login(form.username.trim(), form.password)
+    // 首次登录（导入/新建账号，或密码被重置）必须先改密，服务端也会拦截其它接口。
+    if (userStore.mustChangePassword) {
+      const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/home'
+      router.replace({ name: 'change-password', query: { redirect } })
+      return
+    }
     // 登录环节校验账号状态：冻结账号可继续查看历史，但明确提示不可申报。
     if (userStore.frozen) {
       frozenNotice.value = `${userStore.frozenMessage}。冻结前已提交的申报仍会按原流程审核，历史结果可继续查看。`

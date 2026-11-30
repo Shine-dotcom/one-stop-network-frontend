@@ -30,6 +30,9 @@ const modules = [
         <p class="me__id">学号 {{ userStore.profile.studentId }}（示例数据）</p>
       </div>
       <div class="me__tags">
+        <router-link class="btn btn--outline btn--sm" :to="{ name: 'change-password' }">
+          <LIcon name="KeyRound" :size="14" /> 修改密码
+        </router-link>
         <span class="badge"><LIcon name="Layers" :size="12" /> 社区成员</span>
         <span class="badge badge--success"><LIcon name="CircleCheck" :size="12" /> 实名已认证</span>
       </div>
