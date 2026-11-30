@@ -179,13 +179,24 @@ async function confirmCurrent() {
 
 async function remove(item) {
   if (deleting.value) return
-  if (!window.confirm(`确认删除成绩批次「${item.originalFilename || item.id}」？`)) return
+  if (
+    !window.confirm(
+      `确认删除成绩批次「${item.originalFilename || item.id}」？删除后仅隐藏，课程行与审计记录仍保留。`
+    )
+  )
+    return
+  const reason = window.prompt('请填写删除成绩批次原因（必填）', '导入文件有误，需重新导入')
+  if (reason === null) return
+  if (!reason.trim()) {
+    error.value = '删除原因不能为空'
+    return
+  }
   deleting.value = true
   error.value = ''
   try {
-    await deleteGradeImport(item.id)
+    await deleteGradeImport(item.id, reason.trim())
     if (detail.value?.importView?.id === item.id) detail.value = null
-    notice.value = '成绩批次已删除'
+    notice.value = '成绩批次已删除（软删除，数据保留）'
     await Promise.all([loadImports(), loadPrecheck()])
   } catch (e) {
     error.value = e.message || '删除成绩批次失败'

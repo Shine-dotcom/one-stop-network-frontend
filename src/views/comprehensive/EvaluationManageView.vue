@@ -10,20 +10,31 @@ import EmptyState from '@/components/EmptyState.vue'
 import GradeImportPanel from './GradeImportPanel.vue'
 import {
   archivePeriod,
+  auditArchives as fetchAuditArchives,
+  auditMeta as fetchAuditMeta,
   batchReview,
   cancelScheduledOpen,
   closePeriod,
   createPeriod,
   createSchoolWidePeriods,
   createStudent,
-  exportSubmissions,
+  createSubmissionExport,
+  downloadSubmissionExport,
+  exportAuditLogs,
+  exportSubmissionTransitions,
   extendPeriod,
+  freezeStudent,
+  getAuditLog,
   getWatermarkStyle,
+  listAuditAccessLogs,
+  listAuditLogs,
   listMaterials,
   listNotifications,
   listPeriodClasses,
   listPeriods,
+  listRejectionReasons,
   listStudents,
+  listSubmissionExportLogs,
   listSubmissions,
   listTasks,
   materialPreviewUrl,
@@ -33,10 +44,14 @@ import {
   recalculate,
   retryTask,
   reviewSubmission,
-  submissionAudit,
+  startSubmissionReview,
+  submissionExportMeta,
+  submissionTransitions,
   updatePeriod,
   updateStudent,
-  updateWatermarkStyle
+  updateWatermarkStyle,
+  unfreezeStudent,
+  withdrawSubmissionReview
 } from '@/api/evaluation'
 
 /* ---------------- 常量映射 ---------------- */
@@ -50,9 +65,12 @@ const CATEGORY_LABELS = {
 
 const REVIEW_STATUS = {
   PENDING: { label: '待审核', cls: 'badge--warning' },
+  IN_REVIEW: { label: '审核中', cls: 'badge--primary' },
   APPROVED: { label: '已通过', cls: 'badge--success' },
   REJECTED: { label: '已驳回', cls: 'badge--danger' },
-  DUPLICATE: { label: '重复申报', cls: 'badge--info' }
+  RETURNED: { label: '退回补充', cls: 'badge--warning' },
+  DUPLICATE: { label: '重复申报', cls: 'badge--info' },
+  INVALID: { label: '已标记无效', cls: 'badge--danger' }
 }
 
 const TASK_STATUS = {
@@ -72,20 +90,23 @@ const TASK_TYPE_LABELS = {
 const REVIEW_KIND_TITLE = {
   APPROVED: '通过审核',
   REJECTED: '驳回申报',
-  DUPLICATE: '标记为重复申报'
+  RETURNED: '退回补充',
+  DUPLICATE: '标记为重复申报',
+  INVALID: '标记无效'
 }
 
-const AUDIT_ACTION_LABELS = {
-  DUPLICATE_MARKED: '重复判定',
-  DUPLICATE_RISK_ACKNOWLEDGED: '重复申报软提醒确认',
-  DUPLICATE_IMAGE_EVIDENCE: '相似图片提示',
-  MATERIAL_OVERWRITTEN: '近似图片覆盖',
-  MATERIAL_UPLOAD: '材料上传',
-  MATERIAL_DELETE: '材料删除',
-  SAVED: '申报保存',
-  REVIEWED: '审核',
-  DELETED: '撤回删除'
-}
+/** 预设驳回原因；接口不可用时退回本地兜底，保证审核仍可填写理由。 */
+const FALLBACK_REJECTION_REASONS = [
+  { code: 'MATERIAL_UNCLEAR', label: '材料不清晰', hint: '证明材料模糊、缺页、遮挡或无法辨认' },
+  { code: 'AWARD_MISMATCH', label: '与获奖信息不符', hint: '申报内容与证书、获奖名单或赛事信息不一致' },
+  { code: 'DUPLICATE_SUBMISSION', label: '重复申报', hint: '同一事项重复提交，或与已有申报重复' },
+  { code: 'CATEGORY_LIMIT', label: '超类别限制', hint: '申报事项不属于该类别，或超出该类别的计分上限' },
+  { code: 'OTHER', label: '其他', hint: '其他原因，请在补充说明中写明具体依据' }
+]
+const rejectionReasonOptions = ref([])
+const reasonOptions = computed(() =>
+  rejectionReasonOptions.value.length ? rejectionReasonOptions.value : FALLBACK_REJECTION_REASONS
+)
 
 const CATEGORY_FALLBACK = '—'
 const SCORE_PATTERN = /^-?\d{1,8}(\.\d{1,4})?$/
@@ -153,7 +174,8 @@ const tabs = [
   { key: 'students', label: '学生档案', icon: 'GraduationCap' },
   { key: 'submissions', label: '申报审核', icon: 'ClipboardList' },
   { key: 'calc', label: '计算任务', icon: 'BarChart3' },
-  { key: 'watermark', label: '水印设置', icon: 'Stamp' }
+  { key: 'watermark', label: '水印设置', icon: 'Stamp' },
+  { key: 'audit', label: '审计日志', icon: 'History' }
 ]
 
 /* ========================================================
@@ -458,6 +480,55 @@ const loadStudents = async () => {
   }
 }
 
+/* 冻结/解冻必须由管理员手动操作并填写原因，变更写入结构化审计日志。 */
+const freezeModal = ref(null)
+const freezeLogsModal = ref(null)
+
+const openFreezeModal = (student, mode) => {
+  freezeModal.value = { student, mode, reason: '', submitting: false }
+}
+
+const submitFreeze = async () => {
+  const state = freezeModal.value
+  if (!state || state.submitting) return
+  const reason = state.reason.trim()
+  if (state.mode === 'unfreeze' && !reason) return notify('error', '解冻必须填写原因（延期毕业、复学等）')
+  state.submitting = true
+  try {
+    const updated =
+      state.mode === 'freeze'
+        ? await freezeStudent(state.student.id, reason || '毕业冻结')
+        : await unfreezeStudent(state.student.id, reason)
+    const index = students.value.findIndex((item) => item.id === updated.id)
+    if (index >= 0) students.value[index] = updated
+    notify(
+      'success',
+      state.mode === 'freeze' ? '账号已冻结，申报入口立即停用' : '账号已解冻，申报资格已恢复'
+    )
+    freezeModal.value = null
+    await loadStudents()
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    if (freezeModal.value) freezeModal.value.submitting = false
+  }
+}
+
+const openFreezeLogs = async (student) => {
+  freezeLogsModal.value = { student, loading: true, rows: [] }
+  try {
+    const result = await listAuditLogs({ objectType: 'STUDENT', objectId: student.id, size: 100 })
+    freezeLogsModal.value.rows = (result?.content || []).filter((row) =>
+      ['STUDENT_FROZEN', 'STUDENT_UNFROZEN'].includes(row.operationType)
+    )
+  } catch (error) {
+    notifyError(error)
+    freezeLogsModal.value = null
+  } finally {
+    if (freezeLogsModal.value) freezeLogsModal.value.loading = false
+  }
+}
+
 const openStudentModal = (student = null) => {
   editingStudentId.value = student ? student.id : null
   studentForm.userId = student ? student.userId : ''
@@ -502,11 +573,17 @@ const selectedPeriodId = ref('')
 const submissions = ref([])
 const submissionsLoading = ref(false)
 const selectedIds = ref([])
-const exporting = ref(false)
 
 const selectedPendingIds = computed(() =>
   submissions.value.filter((item) => selectedIds.value.includes(item.id) && item.status === 'PENDING').map((item) => item.id)
 )
+const pendingIds = computed(() => submissions.value.filter((item) => item.status === 'PENDING').map((item) => item.id))
+const allPendingSelected = computed(
+  () => pendingIds.value.length > 0 && pendingIds.value.every((id) => selectedIds.value.includes(id))
+)
+const toggleSelectAll = () => {
+  selectedIds.value = allPendingSelected.value ? [] : [...pendingIds.value]
+}
 
 const loadSubmissions = async () => {
   if (!selectedPeriodId.value) {
@@ -540,20 +617,62 @@ const openSubmissionsTab = async () => {
   await loadSubmissions()
 }
 
-const exportCurrent = async () => {
-  if (!selectedPeriodId.value) return notify('error', '请先选择申报周期')
+/* ----- 批量导出申报清单 ----- */
+const exportModal = ref(false)
+const exportMeta = ref(null)
+const exportCreating = ref(false)
+const exporting = ref(false)
+const exportResult = ref(null)
+const exportForm = reactive({ academicYear: '', className: '', status: '', category: '' })
+
+const exportYears = computed(() =>
+  [...new Set(periods.value.map((period) => period.academicYear))].sort().reverse()
+)
+const exportClassOptions = computed(() =>
+  [...new Set(
+    periods.value
+      .filter((period) => !exportForm.academicYear || period.academicYear === exportForm.academicYear)
+      .map((period) => period.className)
+  )].sort()
+)
+const wholeYearExportAllowed = computed(() => Boolean(exportMeta.value?.wholeYearAllowed))
+
+const openExportModal = async () => {
+  const current = activePeriods.value.find((period) => period.id === selectedPeriodId.value)
+  exportForm.academicYear = current?.academicYear || exportYears.value[0] || ''
+  exportForm.className = current?.className || ''
+  exportForm.status = ''
+  exportForm.category = ''
+  exportResult.value = null
+  exportModal.value = true
+  if (!exportMeta.value) {
+    try {
+      exportMeta.value = await submissionExportMeta()
+    } catch (error) {
+      exportMeta.value = null
+      notifyError(error)
+    }
+  }
+}
+
+const saveBlob = (blob, filename) => {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
+const downloadResult = async () => {
+  if (!exportResult.value) return
   exporting.value = true
   try {
-    const blob = await exportSubmissions(selectedPeriodId.value)
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `evaluation-submissions-${selectedPeriodId.value}.csv`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
-    notify('success', '申报数据导出已开始')
+    const blob = await downloadSubmissionExport(exportResult.value.fileId)
+    saveBlob(blob, exportResult.value.filename)
+    notify('success', `已开始下载 ${exportResult.value.rowCount} 条申报清单`)
   } catch (error) {
     notifyError(error)
   } finally {
@@ -561,21 +680,92 @@ const exportCurrent = async () => {
   }
 }
 
+const submitExport = async () => {
+  if (!exportForm.academicYear) return notify('error', '请选择导出学年')
+  if (exportMeta.value && !wholeYearExportAllowed.value && !exportForm.className) {
+    return notify('error', '辅导员仅可导出单个班级，请选择班级')
+  }
+  exportCreating.value = true
+  try {
+    exportResult.value = await createSubmissionExport({
+      academicYear: exportForm.academicYear,
+      className: exportForm.className || null,
+      status: exportForm.status || null,
+      category: exportForm.category || null
+    })
+    notify('success', `申报清单已生成，共 ${exportResult.value.rowCount} 条`)
+    await downloadResult()
+    await loadExportLogs()
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    exportCreating.value = false
+  }
+}
+
+/* ----- 导出留痕检索（管理员） ----- */
+const exportLogsModal = ref(false)
+const exportLogsLoading = ref(false)
+const exportLogs = ref([])
+const exportLogQuery = reactive({ account: '', exportType: '' })
+const EXPORT_TYPE_LABELS = {
+  SUBMISSION_LIST: '申报清单 Excel',
+  SUBMISSION_LIST_CSV: '申报清单 CSV',
+  TRANSITION_LIST_CSV: '流转记录 CSV',
+  SCORE_LIST_CSV: '成绩清单 CSV'
+}
+const exportTypeLabel = (value) => EXPORT_TYPE_LABELS[value] || value || '—'
+
+const loadExportLogs = async () => {
+  exportLogsLoading.value = true
+  try {
+    const params = {}
+    if (exportLogQuery.account.trim()) params.account = exportLogQuery.account.trim()
+    if (exportLogQuery.exportType) params.exportType = exportLogQuery.exportType
+    exportLogs.value = (await listSubmissionExportLogs(params)) || []
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    exportLogsLoading.value = false
+  }
+}
+
+const openExportLogs = async () => {
+  exportLogsModal.value = true
+  await loadExportLogs()
+}
+
 /* ----- 单条审核弹窗 ----- */
 const DUPLICATE_REASON_PREFIX = '重复申报，不予计分：'
 const reviewModal = ref(null)
 const reviewSubmitting = ref(false)
-const reviewForm = reactive({ score: '', reason: '', duplicateOfId: '' })
+const reviewForm = reactive({ score: '', reason: '', duplicateOfId: '', codes: [], remark: '' })
 const reviewMaterials = ref([])
 const reviewMaterialsLoading = ref(false)
+const toggleReasonCode = (code) => {
+  const index = reviewForm.codes.indexOf(code)
+  if (index >= 0) reviewForm.codes.splice(index, 1)
+  else reviewForm.codes.push(code)
+}
 
 const openReview = async (kind, item) => {
   reviewForm.score = ''
   reviewForm.reason = kind === 'DUPLICATE' ? DUPLICATE_REASON_PREFIX : ''
   reviewForm.duplicateOfId = ''
+  reviewForm.codes = []
+  reviewForm.remark = ''
   reviewModal.value = { kind, item }
   reviewMaterials.value = []
   reviewMaterialsLoading.value = true
+  // 审核人打开弹窗即进入“审核中”，该状态变更同样写入流转日志。
+  if (item.status === 'PENDING') {
+    try {
+      const updated = await startSubmissionReview(item.id)
+      if (updated) Object.assign(item, updated)
+    } catch {
+      // 状态已被其他审核人推进时不阻断本次查看与审核。
+    }
+  }
   try {
     reviewMaterials.value = (await listMaterials(item.id)) || []
   } catch {
@@ -621,27 +811,42 @@ const submitReview = async () => {
   if (modal.kind === 'APPROVED') {
     const score = parseScore(reviewForm.score)
     if (score === null) return notify('error', '分数格式不正确：最多 8 位整数、最多 4 位小数，可正可负')
-    payload = { status: 'APPROVED', approvedScore: score, rejectionReason: null, duplicateOfId: null }
+    payload = {
+      status: 'APPROVED',
+      approvedScore: score,
+      rejectionReason: null,
+      duplicateOfId: null,
+      rejectionReasonCodes: [],
+      remark: reviewForm.remark.trim() || null
+    }
   } else {
     const reason = reviewForm.reason.trim()
-    if (!reason) return notify('error', '理由为必填项')
+    const codes = modal.kind === 'DUPLICATE' ? [] : [...reviewForm.codes]
+    if (!codes.length && !reason) return notify('error', '理由为必填项，请选择预设原因或填写补充说明')
     if (modal.kind === 'DUPLICATE' && !reason.replace(DUPLICATE_REASON_PREFIX, '').trim()) {
       return notify('error', '重复申报必须说明判定依据，系统会统一标注“重复申报，不予计分”')
     }
     payload = {
       status: modal.kind,
       approvedScore: null,
-      rejectionReason: reason,
+      rejectionReason: reason || null,
       duplicateOfId:
-        modal.kind === 'DUPLICATE' && reviewForm.duplicateOfId ? Number(reviewForm.duplicateOfId) : null
+        modal.kind === 'DUPLICATE' && reviewForm.duplicateOfId ? Number(reviewForm.duplicateOfId) : null,
+      rejectionReasonCodes: codes,
+      remark: reviewForm.remark.trim() || null
     }
   }
 
+  const resultText = {
+    APPROVED: '通过',
+    REJECTED: '驳回',
+    RETURNED: '退回补充',
+    DUPLICATE: '标记为重复申报',
+    INVALID: '标记为无效'
+  }[modal.kind]
   reviewSubmitting.value = true
   try {
     await reviewSubmission(modal.item.id, payload)
-    const resultText =
-      modal.kind === 'APPROVED' ? '通过' : modal.kind === 'REJECTED' ? '驳回' : '标记为重复申报'
     notify('success', `申报 #${modal.item.id} 已${resultText}`)
     reviewModal.value = null
     await loadSubmissions()
@@ -652,15 +857,46 @@ const submitReview = async () => {
   }
 }
 
-/* ----- 批量通过 ----- */
+/* ----- 批量通过 / 批量驳回 ----- */
 const batchModal = ref(false)
 const batchScore = ref('')
 const batchSubmitting = ref(false)
+const batchRejectModal = ref(false)
+const batchRejectForm = reactive({ codes: [], reason: '' })
+const batchResultModal = ref(false)
+const batchResult = ref(null)
+const batchResultKind = ref('APPROVED')
+
+const toggleBatchReasonCode = (code) => {
+  const index = batchRejectForm.codes.indexOf(code)
+  if (index >= 0) batchRejectForm.codes.splice(index, 1)
+  else batchRejectForm.codes.push(code)
+}
 
 const openBatchModal = () => {
   if (!selectedPendingIds.value.length) return notify('error', '请先勾选至少一条待审核申报')
   batchScore.value = ''
   batchModal.value = true
+}
+
+const openBatchRejectModal = () => {
+  if (!selectedPendingIds.value.length) return notify('error', '请先勾选至少一条待审核申报')
+  batchRejectForm.codes = []
+  batchRejectForm.reason = ''
+  batchRejectModal.value = true
+}
+
+const applyBatchResult = async (result) => {
+  batchResult.value = result
+  batchResultModal.value = true
+  batchModal.value = false
+  batchRejectModal.value = false
+  selectedIds.value = []
+  await loadSubmissions()
+  const success = result?.successCount || 0
+  const failed = result?.failureCount || 0
+  if (failed) notify('error', `批量处理完成：成功 ${success} 条，失败 ${failed} 条，失败条目保留原状`)
+  else notify('success', `批量处理完成：成功 ${success} 条`)
 }
 
 const submitBatch = async () => {
@@ -672,10 +908,12 @@ const submitBatch = async () => {
 
   batchSubmitting.value = true
   try {
-    await batchReview({ ids, review: { status: 'APPROVED', approvedScore: score, rejectionReason: null } })
-    notify('success', `已批量通过 ${ids.length} 条申报`)
-    batchModal.value = false
-    await loadSubmissions()
+    const result = await batchReview({
+      ids,
+      review: { status: 'APPROVED', approvedScore: score, rejectionReason: null }
+    })
+    batchResultKind.value = 'APPROVED'
+    await applyBatchResult(result)
   } catch (error) {
     notifyError(error)
   } finally {
@@ -683,23 +921,74 @@ const submitBatch = async () => {
   }
 }
 
-/* ----- 审计时间线 ----- */
-const auditModal = ref(false)
-const auditLoading = ref(false)
-const auditItems = ref([])
-const auditTitle = ref('')
-
-const openAudit = async (item) => {
-  auditTitle.value = `#${item.id} ${item.title || ''}`.trim()
-  auditModal.value = true
-  auditLoading.value = true
-  auditItems.value = []
+const submitBatchReject = async () => {
+  const ids = [...selectedPendingIds.value]
+  if (!ids.length) return notify('error', '请先勾选至少一条待审核申报')
+  if (ids.length > 200) return notify('error', '批量审核一次最多 200 条，请减少勾选数量')
+  const reason = batchRejectForm.reason.trim()
+  if (!batchRejectForm.codes.length && !reason) return notify('error', '批量驳回必须统一填写驳回理由')
+  batchSubmitting.value = true
   try {
-    auditItems.value = await submissionAudit(item.id)
+    const result = await batchReview({
+      ids,
+      review: {
+        status: 'REJECTED',
+        approvedScore: null,
+        rejectionReason: reason || null,
+        rejectionReasonCodes: [...batchRejectForm.codes]
+      }
+    })
+    batchResultKind.value = 'REJECTED'
+    await applyBatchResult(result)
   } catch (error) {
     notifyError(error)
   } finally {
-    auditLoading.value = false
+    batchSubmitting.value = false
+  }
+}
+
+const retryBatchFailure = (failure) => {
+  const item = submissions.value.find((row) => row.id === failure.id)
+  if (!item) return notify('error', '该条目已不在当前列表，请刷新后重试')
+  batchResultModal.value = false
+  openReview(batchResultKind.value === 'REJECTED' ? 'REJECTED' : 'APPROVED', item)
+}
+
+/* ----- 状态流转时间线 ----- */
+const transitionModal = ref(false)
+const transitionLoading = ref(false)
+const transitionItems = ref([])
+const transitionTitle = ref('')
+
+const openTransitions = async (item) => {
+  transitionTitle.value = `#${item.id} ${item.title || ''}`.trim()
+  transitionModal.value = true
+  transitionLoading.value = true
+  transitionItems.value = []
+  try {
+    transitionItems.value = (await submissionTransitions(item.id)) || []
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    transitionLoading.value = false
+  }
+}
+
+const exportTransitions = async () => {
+  if (!selectedPeriodId.value) return notify('error', '请先选择申报周期')
+  try {
+    const blob = await exportSubmissionTransitions(selectedPeriodId.value)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `submission-transitions-${selectedPeriodId.value}.csv`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+    notify('success', '流转记录导出已开始')
+  } catch (error) {
+    notifyError(error)
   }
 }
 
@@ -909,6 +1198,232 @@ const watermarkPreviewStyle = computed(() => ({
 }))
 
 /* ========================================================
+   六、审计日志（审核 / 删除 / 修改留痕，只读）
+   ======================================================== */
+const auditFilters = reactive({
+  actor: '',
+  operationType: '',
+  category: '',
+  objectType: '',
+  objectId: '',
+  academicYear: '',
+  from: '',
+  to: '',
+  keyword: ''
+})
+const auditRows = ref([])
+const auditTotal = ref(0)
+const auditPage = ref(0)
+const auditSize = ref(20)
+const auditLoading = ref(false)
+const auditExporting = ref(false)
+const auditMeta = reactive({ operations: [], categories: [], objectTypes: [], retentionYears: 5 })
+const auditMetaLoaded = ref(false)
+const auditArchives = ref([])
+const auditArchiveNote = ref('')
+const auditDetailOpen = ref(false)
+const auditDetailLoading = ref(false)
+const auditDetail = ref(null)
+const auditAccessOpen = ref(false)
+const auditAccessLoading = ref(false)
+const auditAccessRows = ref([])
+const auditAccessTotal = ref(0)
+const auditAccessPage = ref(0)
+
+const auditOperationMap = computed(() => {
+  const map = {}
+  for (const item of auditMeta.operations) map[item.code] = item
+  return map
+})
+const auditCategoryMap = computed(() => {
+  const map = {}
+  for (const item of auditMeta.categories) map[item.code] = item
+  return map
+})
+const auditObjectMap = computed(() => {
+  const map = {}
+  for (const item of auditMeta.objectTypes) map[item.code] = item
+  return map
+})
+const auditOperationLabel = (code) => auditOperationMap.value[code]?.label || code || '—'
+const auditCategoryLabel = (code) => auditCategoryMap.value[code]?.label || code || '—'
+const auditObjectLabel = (code) => auditObjectMap.value[code]?.label || code || '—'
+const auditPageCount = computed(() => Math.max(1, Math.ceil(auditTotal.value / auditSize.value)))
+const auditAccessPageCount = computed(() => Math.max(1, Math.ceil(auditAccessTotal.value / 20)))
+
+const auditObjectText = (row) => {
+  if (!row) return '—'
+  const type = row.objectTypeLabel || auditObjectLabel(row.objectType)
+  const id = row.objectId ?? row.submissionId ?? row.periodId
+  return id === null || id === undefined ? type || '—' : `${type} #${id}`
+}
+
+const auditChangeFields = (changes) => {
+  if (!changes) return '—'
+  try {
+    const parsed = JSON.parse(changes)
+    const fields = Object.keys(parsed).filter((key) => key !== '_truncated')
+    return fields.length ? fields.join('、') : '无字段变化'
+  } catch {
+    return changes
+  }
+}
+
+const prettyAuditSnapshot = (value) => {
+  if (!value) return '—'
+  try {
+    return JSON.stringify(JSON.parse(value), null, 2)
+  } catch {
+    return value
+  }
+}
+
+const auditQueryParams = () => {
+  const params = {}
+  for (const [key, value] of Object.entries(auditFilters)) {
+    if (value === null || value === undefined) continue
+    const text = String(value).trim()
+    if (text) params[key] = text
+  }
+  if (params.from) {
+    const date = new Date(params.from)
+    if (!Number.isNaN(date.getTime())) params.from = date.toISOString()
+    else delete params.from
+  }
+  if (params.to) {
+    const date = new Date(params.to)
+    if (!Number.isNaN(date.getTime())) params.to = date.toISOString()
+    else delete params.to
+  }
+  return params
+}
+
+const loadAuditMeta = async () => {
+  if (auditMetaLoaded.value) return
+  try {
+    const meta = (await fetchAuditMeta()) || {}
+    auditMeta.operations = meta.operations || []
+    auditMeta.categories = meta.categories || []
+    auditMeta.objectTypes = meta.objectTypes || []
+    auditMeta.retentionYears = meta.retentionYears || 5
+    auditMetaLoaded.value = true
+  } catch (error) {
+    notifyError(error)
+  }
+}
+
+const loadAuditArchives = async () => {
+  try {
+    const data = (await fetchAuditArchives()) || {}
+    auditArchives.value = data.years || []
+    auditArchiveNote.value = data.note || ''
+  } catch (error) {
+    notifyError(error)
+  }
+}
+
+const loadAuditLogs = async (page = auditPage.value) => {
+  auditLoading.value = true
+  try {
+    const data =
+      (await listAuditLogs({ ...auditQueryParams(), page, size: auditSize.value })) || {}
+    auditRows.value = data.content || []
+    auditTotal.value = data.total || 0
+    auditPage.value = data.page ?? page
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    auditLoading.value = false
+  }
+}
+
+const resetAuditFilters = () => {
+  Object.assign(auditFilters, {
+    actor: '',
+    operationType: '',
+    category: '',
+    objectType: '',
+    objectId: '',
+    academicYear: '',
+    from: '',
+    to: '',
+    keyword: ''
+  })
+  loadAuditLogs(0)
+}
+
+const openAudit = async () => {
+  await loadAuditMeta()
+  await Promise.all([loadAuditLogs(0), loadAuditArchives()])
+}
+
+const changeAuditPage = (delta) => {
+  const next = auditPage.value + delta
+  if (next < 0 || next >= auditPageCount.value) return
+  loadAuditLogs(next)
+}
+
+const exportAudit = async () => {
+  if (auditExporting.value) return
+  auditExporting.value = true
+  try {
+    const blob = await exportAuditLogs(auditQueryParams())
+    saveBlob(blob, `审计日志_${new Date().toISOString().slice(0, 10)}.csv`)
+    notify('success', '审计日志导出已开始；本次导出已写入访问留痕。')
+    await loadAuditLogs(auditPage.value)
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    auditExporting.value = false
+  }
+}
+
+const openAuditDetail = async (row) => {
+  auditDetailOpen.value = true
+  auditDetailLoading.value = true
+  auditDetail.value = null
+  try {
+    auditDetail.value = await getAuditLog(row.id)
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    auditDetailLoading.value = false
+  }
+}
+
+const loadAuditAccess = async (page = auditAccessPage.value) => {
+  auditAccessLoading.value = true
+  try {
+    const data = (await listAuditAccessLogs({ page, size: 20 })) || {}
+    auditAccessRows.value = data.content || []
+    auditAccessTotal.value = data.total || 0
+    auditAccessPage.value = data.page ?? page
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    auditAccessLoading.value = false
+  }
+}
+
+const openAuditAccess = async () => {
+  auditAccessOpen.value = true
+  await loadAuditAccess(0)
+}
+
+const withdrawReview = async (item) => {
+  const reason = window.prompt('请填写撤回审核原因（写入审计日志）', '审核信息需重新核对，撤回审核')
+  if (reason === null) return
+  if (!reason.trim()) return notify('error', '撤回审核原因不能为空')
+  try {
+    await withdrawSubmissionReview(item.id, reason.trim())
+    notify('success', `申报 #${item.id} 已撤回审核，回到待审核`)
+    await loadSubmissions()
+  } catch (error) {
+    notifyError(error)
+  }
+}
+
+/* ========================================================
    生命周期
    ======================================================== */
 const switchTab = (key) => {
@@ -918,6 +1433,7 @@ const switchTab = (key) => {
   else if (key === 'students') loadStudents()
   else if (key === 'submissions') openSubmissionsTab()
   else if (key === 'watermark') loadWatermark()
+  else if (key === 'audit') openAudit()
   else {
     initCalc()
     loadNotifications()
@@ -930,6 +1446,7 @@ const refreshCurrent = () => {
   else if (tab.value === 'students') loadStudents()
   else if (tab.value === 'submissions') loadSubmissions()
   else if (tab.value === 'watermark') loadWatermark()
+  else if (tab.value === 'audit') openAudit()
   else {
     initCalc()
     loadNotifications()
@@ -946,10 +1463,19 @@ const onCreatePeriodFromGrade = (payload) => {
   loadPeriods()
 }
 
+const loadRejectionReasons = async () => {
+  try {
+    rejectionReasonOptions.value = (await listRejectionReasons()) || []
+  } catch {
+    rejectionReasonOptions.value = []
+  }
+}
+
 onMounted(() => {
   loadPeriods()
   loadStudents()
   loadNotifications()
+  loadRejectionReasons()
 })
 </script>
 
@@ -1135,7 +1661,8 @@ onMounted(() => {
               <th>userId</th>
               <th>学号</th>
               <th>班级</th>
-              <th>毕业冻结</th>
+              <th>账号状态</th>
+              <th>冻结原因 / 时间</th>
               <th>操作</th>
             </tr>
           </thead>
@@ -1150,15 +1677,43 @@ onMounted(() => {
                   {{ student.graduatedFrozen ? '已冻结' : '正常' }}
                 </span>
               </td>
+              <td class="text-xs">
+                <template v-if="student.graduatedFrozen">
+                  <div>{{ student.frozenReason || '毕业冻结' }}</div>
+                  <div class="text-3">冻结于 {{ formatDateTime(student.frozenAt) }}</div>
+                </template>
+                <span v-else class="text-3">—</span>
+              </td>
               <td>
-                <button
-                  class="btn btn--outline btn--sm"
-                  :disabled="student.graduatedFrozen"
-                  :title="student.graduatedFrozen ? '毕业冻结学生不可修改' : '编辑学生档案'"
-                  @click="openStudentModal(student)"
-                >
-                  <LIcon name="SquarePen" :size="14" /> 编辑
-                </button>
+                <div class="eval__actions">
+                  <button
+                    class="btn btn--outline btn--sm"
+                    :disabled="student.graduatedFrozen"
+                    :title="student.graduatedFrozen ? '冻结学生档案不可编辑，请先解冻' : '编辑学生档案'"
+                    @click="openStudentModal(student)"
+                  >
+                    <LIcon name="SquarePen" :size="14" /> 编辑
+                  </button>
+                  <button
+                    v-if="!student.graduatedFrozen"
+                    class="btn btn--outline btn--sm eval__danger"
+                    title="毕业冻结：立即停用申报入口"
+                    @click="openFreezeModal(student, 'freeze')"
+                  >
+                    <LIcon name="Lock" :size="14" /> 冻结
+                  </button>
+                  <button
+                    v-else
+                    class="btn btn--primary btn--sm"
+                    title="手动解冻：延期毕业、复学等，需填写原因"
+                    @click="openFreezeModal(student, 'unfreeze')"
+                  >
+                    <LIcon name="KeyRound" :size="14" /> 解冻
+                  </button>
+                  <button class="btn btn--ghost btn--sm" title="查看冻结/解冻审计记录" @click="openFreezeLogs(student)">
+                    <LIcon name="History" :size="14" /> 冻结记录
+                  </button>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -1178,8 +1733,15 @@ onMounted(() => {
             </option>
           </select>
           <button class="btn btn--outline btn--sm" :disabled="!selectedPeriodId" @click="loadSubmissions">刷新</button>
-          <button class="btn btn--outline btn--sm" :disabled="!selectedPeriodId || exporting" @click="exportCurrent">
-            {{ exporting ? '导出中…' : '导出 CSV' }}
+          <button class="btn btn--outline btn--sm" :disabled="!periods.length" @click="openExportModal">
+            导出申报清单
+          </button>
+          <button class="btn btn--outline btn--sm" @click="openExportLogs">导出记录</button>
+          <button class="btn btn--outline btn--sm" :disabled="!selectedPeriodId" @click="exportTransitions">
+            导出流转记录
+          </button>
+          <button class="btn btn--outline btn--sm eval__danger" :disabled="!selectedPendingIds.length" @click="openBatchRejectModal">
+            批量驳回（{{ selectedPendingIds.length }}）
           </button>
           <button class="btn btn--primary btn--sm" :disabled="!selectedPendingIds.length" @click="openBatchModal">
             批量通过（{{ selectedPendingIds.length }}）
@@ -1202,7 +1764,15 @@ onMounted(() => {
         <table class="table">
           <thead>
             <tr>
-              <th class="eval__check-col"></th>
+              <th class="eval__check-col">
+                <input
+                  v-if="pendingIds.length"
+                  type="checkbox"
+                  :checked="allPendingSelected"
+                  title="全选本页待审核申报"
+                  @change="toggleSelectAll"
+                />
+              </th>
               <th>ID</th>
               <th>学生ID</th>
               <th>类别</th>
@@ -1249,9 +1819,24 @@ onMounted(() => {
               <td class="eval__actions">
                 <button class="btn btn--primary btn--sm" @click="openReview('APPROVED', item)">通过</button>
                 <button class="btn btn--outline btn--sm eval__danger" @click="openReview('REJECTED', item)">驳回</button>
+                <button class="btn btn--outline btn--sm" @click="openReview('RETURNED', item)">退回补充</button>
                 <button class="btn btn--ghost btn--sm" @click="openReview('DUPLICATE', item)">标记重复</button>
-                <button class="btn btn--ghost btn--sm" @click="openAudit(item)">
-                  <LIcon name="Eye" :size="14" /> 审计
+                <button
+                  v-if="item.status === 'APPROVED'"
+                  class="btn btn--ghost btn--sm eval__danger"
+                  @click="openReview('INVALID', item)"
+                >
+                  标记无效
+                </button>
+                <button
+                  v-if="item.status === 'IN_REVIEW'"
+                  class="btn btn--ghost btn--sm"
+                  @click="withdrawReview(item)"
+                >
+                  撤回审核
+                </button>
+                <button class="btn btn--ghost btn--sm" @click="openTransitions(item)">
+                  <LIcon name="History" :size="14" /> 流转
                 </button>
               </td>
             </tr>
@@ -1513,6 +2098,170 @@ onMounted(() => {
       </div>
     </section>
 
+    <!-- ================= 6. 审计日志 ================= -->
+    <section v-if="tab === 'audit'" class="eval__stack">
+      <div class="card">
+        <header class="card__header">
+          <h3 class="card__title"><LIcon name="History" :size="17" /> 审计日志</h3>
+          <div class="eval__actions">
+            <button class="btn btn--outline btn--sm" @click="openAudit">刷新</button>
+            <button class="btn btn--outline btn--sm" @click="openAuditAccess">
+              <LIcon name="Eye" :size="14" /> 访问留痕
+            </button>
+            <button class="btn btn--primary btn--sm" :disabled="auditExporting" @click="exportAudit">
+              <LIcon name="Download" :size="14" /> {{ auditExporting ? '导出中…' : '导出 CSV' }}
+            </button>
+          </div>
+        </header>
+
+        <div class="card__body">
+          <p class="text-3 text-sm">
+            审核、删除、修改、周期设置等操作统一写入独立日志表，只追加不更新不删除；普通审核教师与学生无查看权限。
+            保留期不少于学年结束后 {{ auditMeta.retentionYears }} 年，系统不提供清理入口。
+          </p>
+
+          <div class="eval__form-grid eval__audit-filters">
+            <label class="eval__field">
+              <span class="text-3 text-xs">操作人账号 / 姓名</span>
+              <input v-model="auditFilters.actor" class="input" placeholder="如 admin / 张老师" @keyup.enter="loadAuditLogs(0)" />
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">操作类型</span>
+              <select v-model="auditFilters.operationType" class="select">
+                <option value="">全部类型</option>
+                <option v-for="item in auditMeta.operations" :key="item.code" :value="item.code">
+                  {{ item.label }}
+                </option>
+              </select>
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">操作分类</span>
+              <select v-model="auditFilters.category" class="select">
+                <option value="">全部分类</option>
+                <option v-for="item in auditMeta.categories" :key="item.code" :value="item.code">
+                  {{ item.label }}
+                </option>
+              </select>
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">对象类型</span>
+              <select v-model="auditFilters.objectType" class="select">
+                <option value="">全部对象</option>
+                <option v-for="item in auditMeta.objectTypes" :key="item.code" :value="item.code">
+                  {{ item.label }}
+                </option>
+              </select>
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">对象 ID / 申报 ID</span>
+              <input v-model="auditFilters.objectId" class="input" inputmode="numeric" placeholder="如 12" @keyup.enter="loadAuditLogs(0)" />
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">学年</span>
+              <select v-model="auditFilters.academicYear" class="select">
+                <option value="">全部学年</option>
+                <option v-for="year in auditArchives" :key="year.academicYear" :value="year.academicYear">
+                  {{ year.academicYear }}（{{ year.total }} 条）
+                </option>
+              </select>
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">开始时间</span>
+              <input v-model="auditFilters.from" class="input" type="datetime-local" />
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">结束时间</span>
+              <input v-model="auditFilters.to" class="input" type="datetime-local" />
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">关键词</span>
+              <input v-model="auditFilters.keyword" class="input" placeholder="原因、备注、前后快照" @keyup.enter="loadAuditLogs(0)" />
+            </label>
+          </div>
+
+          <div class="eval__actions eval__audit-actions">
+            <button class="btn btn--primary btn--sm" @click="loadAuditLogs(0)">查询</button>
+            <button class="btn btn--outline btn--sm" @click="resetAuditFilters">重置</button>
+            <span class="text-3 text-xs">共 {{ auditTotal }} 条</span>
+          </div>
+
+          <div v-if="auditArchives.length" class="eval__archive-row">
+            <span class="text-3 text-xs">学年归档：</span>
+            <button
+              v-for="year in auditArchives"
+              :key="year.academicYear"
+              class="badge badge--info eval__archive-chip"
+              :class="{ 'is-active': auditFilters.academicYear === year.academicYear }"
+              @click="auditFilters.academicYear = year.academicYear; loadAuditLogs(0)"
+            >
+              {{ year.academicYear }} · {{ year.total }} 条 · 保留至 {{ formatDateTime(year.retainUntil) }}
+            </button>
+          </div>
+          <p v-if="auditArchiveNote" class="text-3 text-xs">{{ auditArchiveNote }}</p>
+
+          <div v-if="auditLoading" class="eval__state">加载中…</div>
+          <div v-else-if="!auditRows.length" class="eval__empty">
+            <EmptyState icon="History" title="暂无审计日志" hint="调整筛选条件，或等待审核、删除、修改操作产生日志。" />
+          </div>
+          <div v-else class="eval__table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>日志ID</th>
+                  <th>操作时间</th>
+                  <th>操作类型</th>
+                  <th>对象</th>
+                  <th>操作人</th>
+                  <th>变更字段</th>
+                  <th>原因 / 备注</th>
+                  <th>IP / 终端</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in auditRows" :key="row.id">
+                  <td>{{ row.id }}</td>
+                  <td class="text-3 text-xs">{{ formatDateTime(row.occurredAt) }}</td>
+                  <td>
+                    <span class="badge badge--primary">{{ row.operationLabel || auditOperationLabel(row.operationType) }}</span>
+                    <span class="text-3 text-xs">{{ row.categoryLabel || auditCategoryLabel(row.category) }}</span>
+                  </td>
+                  <td class="text-xs">
+                    {{ row.objectTypeLabel || auditObjectLabel(row.objectType) }}
+                    <span v-if="row.objectId !== null && row.objectId !== undefined">#{{ row.objectId }}</span>
+                    <span v-if="row.academicYear" class="text-3"><br />{{ row.academicYear }}</span>
+                  </td>
+                  <td class="text-xs">
+                    {{ row.actorName || row.actorAccount || '—' }}
+                    <span v-if="row.actorAccount" class="text-3"><br />{{ row.actorAccount }}</span>
+                    <span v-if="row.actorRole" class="text-3"><br />{{ row.actorRole }}</span>
+                  </td>
+                  <td class="text-3 text-xs eval__audit-changes">{{ auditChangeFields(row.changes) }}</td>
+                  <td class="text-3 text-xs eval__audit-reason">
+                    {{ row.reason || '—' }}
+                    <span v-if="row.remark"><br />备注：{{ row.remark }}</span>
+                  </td>
+                  <td class="text-3 text-xs">
+                    {{ row.ipAddress || '—' }}
+                    <span v-if="row.terminal"><br />{{ row.terminal }}</span>
+                  </td>
+                  <td>
+                    <button class="btn btn--ghost btn--sm" @click="openAuditDetail(row)">详情</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="eval__pager">
+            <button class="btn btn--outline btn--sm" :disabled="auditPage <= 0 || auditLoading" @click="changeAuditPage(-1)">上一页</button>
+            <span class="text-3 text-xs">第 {{ auditPage + 1 }} / {{ auditPageCount }} 页</span>
+            <button class="btn btn--outline btn--sm" :disabled="auditPage + 1 >= auditPageCount || auditLoading" @click="changeAuditPage(1)">下一页</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- ================= 周期弹窗 ================= -->
     <div v-if="periodModal" class="eval__mask" @click.self="periodModal = false">
       <div class="card eval__modal">
@@ -1749,15 +2498,97 @@ onMounted(() => {
             </label>
           </div>
           <p v-if="editingStudentId" class="text-3 text-xs">学生关联用户不可更换。</p>
-          <label class="eval__check">
-            <input v-model="studentForm.graduatedFrozen" type="checkbox" /> 毕业冻结（冻结后排除后续计算，且不可修改）
-          </label>
+          <p class="text-3 text-xs">
+            账号冻结/解冻请使用学生列表中的「冻结 / 解冻」操作：冻结即时停用申报入口，解冻需填写原因，两者都会写入审计日志。
+          </p>
           <div class="eval__modal-actions">
             <button class="btn btn--outline btn--sm" @click="studentModal = false">取消</button>
             <button class="btn btn--primary btn--sm" :disabled="studentSubmitting" @click="submitStudent">
               {{ studentSubmitting ? '保存中…' : '保存' }}
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 冻结/解冻弹窗 ================= -->
+    <div v-if="freezeModal" class="eval__mask" @click.self="freezeModal = null">
+      <div class="card eval__modal">
+        <div class="eval__modal-head">
+          <b>
+            {{ freezeModal.mode === 'freeze' ? '冻结学生账号' : '解冻学生账号' }} ·
+            {{ freezeModal.student.studentNumber }}
+          </b>
+          <button class="btn btn--ghost btn--sm" @click="freezeModal = null">关闭</button>
+        </div>
+        <div class="eval__modal-body">
+          <p class="text-sm eval__review-desc">
+            <template v-if="freezeModal.mode === 'freeze'">
+              冻结即时生效：该账号将无法新增申报、修改、撤回或上传材料；冻结前已提交、处于待审核或审核中的申报不会被作废，
+              仍由审核环节按既有流程处理，已通过的历史结果继续可查。
+            </template>
+            <template v-else>
+              解冻后该账号立即恢复申报资格。延期毕业、复学等情形请填写具体原因，解冻操作与原因会写入审计日志。
+            </template>
+          </p>
+          <label class="eval__field">
+            <span class="text-3 text-xs">
+              {{ freezeModal.mode === 'freeze' ? '冻结原因（选填，默认“毕业冻结”）' : '解冻原因（必填）' }}
+            </span>
+            <textarea
+              v-model="freezeModal.reason"
+              class="input eval__textarea"
+              maxlength="500"
+              :placeholder="
+                freezeModal.mode === 'freeze'
+                  ? '如：2026 届毕业，学籍状态转为已毕业'
+                  : '如：延期毕业 / 复学，经学院批准恢复申报资格'
+              "
+            />
+          </label>
+          <div class="eval__modal-actions">
+            <button class="btn btn--outline btn--sm" @click="freezeModal = null">取消</button>
+            <button
+              class="btn btn--primary btn--sm"
+              :disabled="freezeModal.submitting"
+              @click="submitFreeze"
+            >
+              {{ freezeModal.submitting ? '提交中…' : freezeModal.mode === 'freeze' ? '确认冻结' : '确认解冻' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 冻结记录弹窗 ================= -->
+    <div v-if="freezeLogsModal" class="eval__mask" @click.self="freezeLogsModal = null">
+      <div class="card eval__modal">
+        <div class="eval__modal-head">
+          <b>冻结变更记录 · {{ freezeLogsModal.student.studentNumber }}</b>
+          <button class="btn btn--ghost btn--sm" @click="freezeLogsModal = null">关闭</button>
+        </div>
+        <div class="eval__modal-body">
+          <div v-if="freezeLogsModal.loading" class="eval__state">加载中…</div>
+          <EmptyState
+            v-else-if="!freezeLogsModal.rows.length"
+            icon="History"
+            title="暂无冻结变更记录"
+            hint="毕业冻结与解冻操作都会在此留存操作人、时间与原因。"
+          />
+          <ul v-else class="eval__freeze-logs">
+            <li v-for="row in freezeLogsModal.rows" :key="row.id">
+              <span class="badge" :class="row.operationType === 'STUDENT_FROZEN' ? 'badge--danger' : 'badge--success'">
+                {{ row.operationLabel || row.operationType }}
+              </span>
+              <div>
+                <p class="text-sm">原因：{{ row.reason || '—' }}</p>
+                <p v-if="row.remark" class="text-3 text-xs">{{ row.remark }}</p>
+                <p class="text-3 text-xs">
+                  {{ row.actorName || row.actorAccount || '系统' }} · {{ formatDateTime(row.occurredAt) }}
+                </p>
+              </div>
+            </li>
+          </ul>
         </div>
       </div>
     </div>
@@ -1778,6 +2609,13 @@ onMounted(() => {
             </p>
             <p v-if="reviewModal.item.description" class="text-sm eval__review-desc">
               {{ reviewModal.item.description }}
+            </p>
+            <p v-if="reviewModal.item.reviewerName || reviewModal.item.reviewedAt" class="text-3 text-xs">
+              上次审核：{{ reviewModal.item.reviewerName || `#${reviewModal.item.reviewerId}` }} ·
+              {{ formatDateTime(reviewModal.item.reviewedAt) }}
+              <template v-if="reviewModal.item.rejectionReason">
+                · 意见：{{ reviewModal.item.rejectionReason }}
+              </template>
             </p>
           </div>
 
@@ -1836,12 +2674,28 @@ onMounted(() => {
             <input v-model="reviewForm.score" class="input" inputmode="decimal" placeholder="如 1.5 / -0.25" />
           </label>
           <template v-else>
+            <div v-if="reviewModal.kind !== 'DUPLICATE'" class="eval__field">
+              <span class="text-3 text-xs">预设常见原因（可多选，理由不能为空）</span>
+              <div class="eval__reason-options">
+                <button
+                  v-for="option in reasonOptions"
+                  :key="option.code"
+                  type="button"
+                  class="eval__reason-chip"
+                  :class="{ 'is-active': reviewForm.codes.includes(option.code) }"
+                  :title="option.hint"
+                  @click="toggleReasonCode(option.code)"
+                >
+                  {{ option.label }}
+                </button>
+              </div>
+            </div>
             <label class="eval__field">
               <span class="text-3 text-xs">
                 {{
                   reviewModal.kind === 'DUPLICATE'
                     ? '判定依据 *（保存后统一标注“重复申报，不予计分”）'
-                    : '理由 *'
+                    : '补充说明（未选择预设原因时必填）'
                 }}
               </span>
               <textarea
@@ -1852,7 +2706,7 @@ onMounted(() => {
                 :placeholder="
                   reviewModal.kind === 'DUPLICATE'
                     ? '请说明与哪一条申报重复、比对依据（同一活动 / 同一证书 / 同一获奖等）'
-                    : '请填写驳回理由'
+                    : '请补充具体原因、需修改的材料或依据'
                 "
               ></textarea>
             </label>
@@ -1868,6 +2722,18 @@ onMounted(() => {
                 本条记为“重复申报，不予计分”，保留条目不自动通过，仍需按正常流程审核。
               </span>
             </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">审核备注（可选，写入流转记录）</span>
+              <input
+                v-model="reviewForm.remark"
+                class="input"
+                maxlength="1000"
+                placeholder="如：已电话告知学生补齐材料"
+              />
+            </label>
+            <p class="text-3 text-xs">
+              预设原因与补充说明将合并为学生可见的完整理由；本次操作、理由与备注会追加到流转记录，历史记录不删除、不覆盖。
+            </p>
           </template>
           <div class="eval__modal-actions">
             <button class="btn btn--outline btn--sm" @click="closeReview">取消</button>
@@ -1887,7 +2753,9 @@ onMounted(() => {
           <button class="btn btn--ghost btn--sm" @click="batchModal = false">关闭</button>
         </div>
         <div class="eval__modal-body">
-          <p class="text-3 text-xs">将所选待审核申报统一标记为「已通过」，并使用同一审核分数。</p>
+          <p class="text-3 text-xs">
+            将所选待审核申报统一标记为「已通过」，并使用同一审核分数。存在同类别/同事项重复申报、材料未就绪或近似图片线索的条目不会被批量放行，会在结果中逐条列出原因。
+          </p>
           <label class="eval__field">
             <span class="text-3 text-xs">审核分数 *（可正负，最多 8 位整数 + 4 位小数）</span>
             <input v-model="batchScore" class="input" inputmode="decimal" placeholder="如 1.5 / -0.25" />
@@ -1902,26 +2770,340 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- ================= 审计时间线弹窗 ================= -->
-    <div v-if="auditModal" class="eval__mask" @click.self="auditModal = false">
-      <div class="card eval__modal eval__modal--wide">
+    <!-- ================= 批量驳回弹窗 ================= -->
+    <div v-if="batchRejectModal" class="eval__mask" @click.self="batchRejectModal = false">
+      <div class="card eval__modal">
         <div class="eval__modal-head">
-          <b>审计时间线 · {{ auditTitle }}</b>
-          <button class="btn btn--ghost btn--sm" @click="auditModal = false">关闭</button>
+          <b>批量驳回 · {{ selectedPendingIds.length }} 条待审核申报</b>
+          <button class="btn btn--ghost btn--sm" @click="batchRejectModal = false">关闭</button>
         </div>
         <div class="eval__modal-body">
-          <div v-if="auditLoading" class="eval__state">加载中…</div>
-          <p v-else-if="!auditItems.length" class="text-3 text-sm">暂无审计记录</p>
+          <p class="text-3 text-xs">
+            驳回理由将统一应用到本次选中的全部条目，并逐条写入流转记录。系统逐条处理，单条失败不影响其他条目，失败条目保留原状，可在结果中单独重试。
+          </p>
+          <div class="eval__field">
+            <span class="text-3 text-xs">预设常见原因（可多选，理由不能为空）</span>
+            <div class="eval__reason-options">
+              <button
+                v-for="option in reasonOptions"
+                :key="option.code"
+                type="button"
+                class="eval__reason-chip"
+                :class="{ 'is-active': batchRejectForm.codes.includes(option.code) }"
+                :title="option.hint"
+                @click="toggleBatchReasonCode(option.code)"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+          </div>
+          <label class="eval__field">
+            <span class="text-3 text-xs">统一驳回理由（未选择预设原因时必填）</span>
+            <textarea
+              v-model="batchRejectForm.reason"
+              class="input eval__textarea"
+              rows="3"
+              maxlength="1000"
+              placeholder="请填写适用于本次全部选中条目的驳回说明"
+            ></textarea>
+          </label>
+          <div class="eval__modal-actions">
+            <button class="btn btn--outline btn--sm" @click="batchRejectModal = false">取消</button>
+            <button class="btn btn--primary btn--sm" :disabled="batchSubmitting" @click="submitBatchReject">
+              {{ batchSubmitting ? '提交中…' : '确认批量驳回' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 批量结果弹窗 ================= -->
+    <div v-if="batchResultModal" class="eval__mask" @click.self="batchResultModal = false">
+      <div class="card eval__modal eval__modal--wide">
+        <div class="eval__modal-head">
+          <b>批量{{ batchResultKind === 'REJECTED' ? '驳回' : '通过' }}结果</b>
+          <button class="btn btn--ghost btn--sm" @click="batchResultModal = false">关闭</button>
+        </div>
+        <div class="eval__modal-body">
+          <div class="eval__stats">
+            <div class="eval__stat"><span>总条数</span><b>{{ batchResult?.total || 0 }}</b></div>
+            <div class="eval__stat"><span>成功</span><b>{{ batchResult?.successCount || 0 }}</b></div>
+            <div class="eval__stat"><span>失败</span><b>{{ batchResult?.failureCount || 0 }}</b></div>
+          </div>
+          <p v-if="!batchResult?.failures?.length" class="text-3 text-sm">
+            全部条目均已处理成功，结果已逐条回写。
+          </p>
+          <div v-else class="eval__table-wrap">
+            <p class="text-3 text-xs">
+              失败条目保持原状，不影响已成功条目；可点击「单独处理」重新审核，或修正材料后再次操作。
+            </p>
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>申报ID</th>
+                  <th>标题</th>
+                  <th>失败原因</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="failure in batchResult.failures" :key="failure.id">
+                  <td>#{{ failure.id }}</td>
+                  <td>{{ failure.title || '—' }}</td>
+                  <td class="text-sm">{{ failure.reason }}</td>
+                  <td>
+                    <button class="btn btn--outline btn--sm" @click="retryBatchFailure(failure)">单独处理</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 导出申报清单弹窗 ================= -->
+    <div v-if="exportModal" class="eval__mask" @click.self="exportModal = false">
+      <div class="card eval__modal">
+        <div class="eval__modal-head">
+          <b>导出申报清单</b>
+          <button class="btn btn--ghost btn--sm" @click="exportModal = false">关闭</button>
+        </div>
+        <div class="eval__modal-body">
+          <p class="text-3 text-xs">
+            清单由服务端生成 Excel，文件带导出人、导出时间、筛选条件与文件标识水印/元数据，并自动写入导出审计日志。
+          </p>
+          <p v-if="exportMeta" class="text-3 text-xs">
+            当前角色：{{ exportMeta.roleLabel }} · 可见字段：{{ exportMeta.fields.join('、') }}。
+            {{ exportMeta.scopeHint }}
+          </p>
+          <div class="eval__form-grid">
+            <label class="eval__field">
+              <span class="text-3 text-xs">学年 *</span>
+              <select v-model="exportForm.academicYear" class="select" @change="exportForm.className = ''">
+                <option value="">选择学年</option>
+                <option v-for="year in exportYears" :key="year" :value="year">{{ year }}</option>
+              </select>
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">
+                班级{{ wholeYearExportAllowed ? '（留空导出全部班级）' : ' *（辅导员仅可导出单个班级）' }}
+              </span>
+              <select v-model="exportForm.className" class="select">
+                <option value="">全部班级</option>
+                <option v-for="name in exportClassOptions" :key="name" :value="name">{{ name }}</option>
+              </select>
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">审核状态</span>
+              <select v-model="exportForm.status" class="select">
+                <option value="">全部状态</option>
+                <option v-for="(meta, key) in REVIEW_STATUS" :key="key" :value="key">{{ meta.label }}</option>
+              </select>
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">申报类别</span>
+              <select v-model="exportForm.category" class="select">
+                <option value="">全部类别</option>
+                <option v-for="(label, key) in CATEGORY_LABELS" :key="key" :value="key">{{ label }}</option>
+              </select>
+            </label>
+          </div>
+          <div v-if="exportResult" class="eval__preview">
+            <p class="text-sm"><b>文件已生成：</b>{{ exportResult.filename }}</p>
+            <p class="text-3 text-xs">{{ exportResult.filters }}</p>
+            <p class="text-3 text-xs">
+              条数：{{ exportResult.rowCount }} · 文件标识：{{ exportResult.fileId }} · 过期时间：{{ formatDateTime(exportResult.expiresAt) }}
+            </p>
+            <button class="btn btn--outline btn--sm" :disabled="exporting" @click="downloadResult">
+              {{ exporting ? '下载中…' : '重新下载' }}
+            </button>
+          </div>
+          <div class="eval__modal-actions">
+            <button class="btn btn--outline btn--sm" @click="exportModal = false">取消</button>
+            <button class="btn btn--primary btn--sm" :disabled="exportCreating" @click="submitExport">
+              {{ exportCreating ? '生成中…' : '生成并下载' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 导出记录弹窗 ================= -->
+    <div v-if="exportLogsModal" class="eval__mask" @click.self="exportLogsModal = false">
+      <div class="card eval__modal eval__modal--wide">
+        <div class="eval__modal-head">
+          <b>导出留痕</b>
+          <button class="btn btn--ghost btn--sm" @click="exportLogsModal = false">关闭</button>
+        </div>
+        <div class="eval__modal-body">
+          <div class="eval__actions">
+            <input
+              v-model="exportLogQuery.account"
+              class="input"
+              placeholder="导出人账号 / 姓名"
+              style="max-width: 200px"
+              @keyup.enter="loadExportLogs"
+            />
+            <select v-model="exportLogQuery.exportType" class="select" @change="loadExportLogs">
+              <option value="">全部类型</option>
+              <option value="SUBMISSION_LIST">申报清单 Excel</option>
+              <option value="SUBMISSION_LIST_CSV">申报清单 CSV</option>
+              <option value="TRANSITION_LIST_CSV">流转记录 CSV</option>
+              <option value="SCORE_LIST_CSV">成绩清单 CSV</option>
+            </select>
+            <button class="btn btn--outline btn--sm" @click="loadExportLogs">检索</button>
+          </div>
+          <div v-if="exportLogsLoading" class="eval__state">加载中…</div>
+          <p v-else-if="!exportLogs.length" class="text-3 text-sm">暂无导出记录</p>
+          <div v-else class="eval__table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>导出时间</th>
+                  <th>导出人</th>
+                  <th>角色</th>
+                  <th>类型</th>
+                  <th>筛选条件</th>
+                  <th>字段范围</th>
+                  <th>条数</th>
+                  <th>文件标识</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="log in exportLogs" :key="log.id">
+                  <td class="text-xs">{{ formatDateTime(log.createdAt) }}</td>
+                  <td class="text-xs">{{ log.exporterName || '—' }}<br />{{ log.exporterAccount }}</td>
+                  <td class="text-xs">{{ log.exporterRole || '—' }}</td>
+                  <td class="text-xs">{{ exportTypeLabel(log.exportType) }}</td>
+                  <td class="text-xs">{{ log.filters || '—' }}</td>
+                  <td class="text-xs">{{ log.fieldScope || '—' }}</td>
+                  <td>{{ log.rowCount }}</td>
+                  <td class="text-xs">{{ log.fileId }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="text-3 text-xs">
+            日志只追加，不提供删除或修改入口；如导出失败或越权调用，接口会直接报错且不生成文件。
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 状态流转记录弹窗 ================= -->
+    <div v-if="transitionModal" class="eval__mask" @click.self="transitionModal = false">
+      <div class="card eval__modal eval__modal--wide">
+        <div class="eval__modal-head">
+          <b>状态流转记录 · {{ transitionTitle }}</b>
+          <button class="btn btn--ghost btn--sm" @click="transitionModal = false">关闭</button>
+        </div>
+        <div class="eval__modal-body">
+          <div v-if="transitionLoading" class="eval__state">加载中…</div>
+          <p v-else-if="!transitionItems.length" class="text-3 text-sm">暂无流转记录</p>
           <ul v-else class="eval__timeline">
-            <li v-for="log in auditItems" :key="log.id" class="eval__timeline-item">
-              <span class="badge badge--primary">{{ AUDIT_ACTION_LABELS[log.action] || log.action }}</span>
-              <p class="text-sm">{{ log.detail || '—' }}</p>
+            <li v-for="log in transitionItems" :key="log.id" class="eval__timeline-item">
+              <span class="badge badge--primary">{{ log.actionLabel || log.action }}</span>
+              <p class="text-sm">
+                <b>{{ log.fromStatusLabel || '—' }}</b>
+                <span class="eval__timeline-arrow">→</span>
+                <b>{{ log.toStatusLabel || '已撤回/删除' }}</b>
+                <span v-if="log.reason" class="eval__timeline-reason"> · {{ log.reason }}</span>
+              </p>
+              <p v-if="log.remark" class="text-xs">备注：{{ log.remark }}</p>
               <p class="text-3 text-xs">
                 {{ formatDateTime(log.createdAt) }} · 操作人
                 {{ log.actorName || (log.actorUserId ? `#${log.actorUserId}` : '—') }}
+                <template v-if="log.actorAccount">（{{ log.actorAccount }}）</template>
+                <template v-if="log.actorRole"> · {{ log.actorRole }}</template>
               </p>
             </li>
           </ul>
+          <p class="text-3 text-xs">
+            流转记录按时间顺序长期留存，作为公示期复议、事后核查与审计追溯依据；系统不提供删除入口，管理员可在申报审核页按周期导出。
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 审计日志详情 ================= -->
+    <div v-if="auditDetailOpen" class="eval__mask" @click.self="auditDetailOpen = false">
+      <div class="card eval__modal eval__modal--wide">
+        <div class="eval__modal-head">
+          <b>审计日志详情 · #{{ auditDetail?.id || '—' }}</b>
+          <button class="btn btn--ghost btn--sm" @click="auditDetailOpen = false">关闭</button>
+        </div>
+        <div class="eval__modal-body">
+          <div v-if="auditDetailLoading" class="eval__state">加载中…</div>
+          <template v-else-if="auditDetail">
+            <div class="eval__audit-meta">
+              <p><span class="text-3">操作类型：</span><b>{{ auditDetail.operationLabel }}</b>（{{ auditDetail.operationType }}）</p>
+              <p><span class="text-3">分类：</span>{{ auditDetail.categoryLabel }}（{{ auditDetail.category }}）</p>
+              <p><span class="text-3">对象：</span>{{ auditObjectText(auditDetail) }}</p>
+              <p><span class="text-3">学年：</span>{{ auditDetail.academicYear || '—' }}</p>
+              <p><span class="text-3">申报 / 学生 / 周期：</span>{{ auditDetail.submissionId || '—' }} / {{ auditDetail.studentId || '—' }} / {{ auditDetail.periodId || '—' }}</p>
+              <p><span class="text-3">操作人：</span>{{ auditDetail.actorName || '—' }}（{{ auditDetail.actorAccount || '—' }}）{{ auditDetail.actorRole || '' }}</p>
+              <p><span class="text-3">操作时间：</span>{{ formatDateTime(auditDetail.occurredAt) }}</p>
+              <p><span class="text-3">IP / 终端：</span>{{ auditDetail.ipAddress || '—' }} · {{ auditDetail.terminal || '—' }}</p>
+              <p><span class="text-3">原因：</span>{{ auditDetail.reason || '—' }}</p>
+              <p><span class="text-3">备注：</span>{{ auditDetail.remark || '—' }}</p>
+              <p><span class="text-3">保留至：</span>{{ formatDateTime(auditDetail.retainUntil) }}</p>
+            </div>
+            <h4 class="eval__audit-subtitle">字段级变更</h4>
+            <pre class="eval__snapshot">{{ prettyAuditSnapshot(auditDetail.changes) }}</pre>
+            <h4 class="eval__audit-subtitle">变更前快照</h4>
+            <pre class="eval__snapshot">{{ prettyAuditSnapshot(auditDetail.beforeSnapshot) }}</pre>
+            <h4 class="eval__audit-subtitle">变更后快照</h4>
+            <pre class="eval__snapshot">{{ prettyAuditSnapshot(auditDetail.afterSnapshot) }}</pre>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 日志访问留痕 ================= -->
+    <div v-if="auditAccessOpen" class="eval__mask" @click.self="auditAccessOpen = false">
+      <div class="card eval__modal eval__modal--wide">
+        <div class="eval__modal-head">
+          <b>日志访问留痕</b>
+          <button class="btn btn--ghost btn--sm" @click="auditAccessOpen = false">关闭</button>
+        </div>
+        <div class="eval__modal-body">
+          <p class="text-3 text-xs">
+            每次检索、查看详情、导出审计日志都会单独追加一条访问日志，形成双重留痕；访问日志自身同样不提供编辑或删除入口。
+          </p>
+          <div v-if="auditAccessLoading" class="eval__state">加载中…</div>
+          <p v-else-if="!auditAccessRows.length" class="text-3 text-sm">暂无访问记录</p>
+          <div v-else class="eval__table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>访问时间</th>
+                  <th>访问类型</th>
+                  <th>操作人</th>
+                  <th>筛选条件</th>
+                  <th>结果数</th>
+                  <th>IP</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in auditAccessRows" :key="row.id">
+                  <td>{{ row.id }}</td>
+                  <td class="text-3 text-xs">{{ formatDateTime(row.occurredAt) }}</td>
+                  <td><span class="badge badge--info">{{ row.accessTypeLabel || row.accessType }}</span></td>
+                  <td class="text-xs">{{ row.actorName || row.actorAccount || '—' }}<span v-if="row.actorAccount" class="text-3"><br />{{ row.actorAccount }}</span></td>
+                  <td class="text-3 text-xs">{{ row.filters || '—' }}</td>
+                  <td>{{ row.resultCount ?? '—' }}</td>
+                  <td class="text-3 text-xs">{{ row.ipAddress || '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="eval__pager">
+            <button class="btn btn--outline btn--sm" :disabled="auditAccessPage <= 0 || auditAccessLoading" @click="loadAuditAccess(auditAccessPage - 1)">上一页</button>
+            <span class="text-3 text-xs">第 {{ auditAccessPage + 1 }} / {{ auditAccessPageCount }} 页</span>
+            <button class="btn btn--outline btn--sm" :disabled="auditAccessPage + 1 >= auditAccessPageCount || auditAccessLoading" @click="loadAuditAccess(auditAccessPage + 1)">下一页</button>
+          </div>
         </div>
       </div>
     </div>
@@ -2220,6 +3402,28 @@ onMounted(() => {
   padding-top: 4px;
 }
 
+.eval__freeze-logs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 380px;
+  overflow: auto;
+}
+
+.eval__freeze-logs li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.eval__freeze-logs li .badge {
+  flex-shrink: 0;
+}
+
 .eval__timeline {
   display: flex;
   flex-direction: column;
@@ -2237,6 +3441,45 @@ onMounted(() => {
 
 .eval__timeline-item .badge {
   margin-bottom: 4px;
+}
+
+.eval__timeline-arrow {
+  margin: 0 4px;
+  color: var(--text-3);
+}
+
+.eval__timeline-reason {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.eval__reason-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.eval__reason-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.eval__reason-chip:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.eval__reason-chip.is-active {
+  border-color: var(--primary);
+  background: var(--primary-soft, rgba(59, 130, 246, 0.12));
+  color: var(--primary);
+  font-weight: 600;
 }
 
 /* ---------------- 水印设置 ---------------- */
@@ -2381,6 +3624,79 @@ onMounted(() => {
 .eval__material-link:disabled {
   color: var(--text-3);
   cursor: not-allowed;
+}
+
+.eval__audit-filters {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  margin-top: 12px;
+}
+
+.eval__audit-actions {
+  margin: 12px 0 6px;
+}
+
+.eval__archive-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.eval__archive-chip {
+  border: 0;
+  cursor: pointer;
+}
+
+.eval__archive-chip.is-active {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.eval__pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 12px;
+}
+
+.eval__audit-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 4px 16px;
+}
+
+.eval__audit-meta p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.eval__audit-subtitle {
+  margin: 14px 0 6px;
+  font-size: 13px;
+}
+
+.eval__snapshot {
+  max-height: 260px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.eval__audit-changes {
+  max-width: 170px;
+  word-break: break-all;
+}
+
+.eval__audit-reason {
+  max-width: 260px;
 }
 
 @media (max-width: 720px) {

@@ -9,6 +9,10 @@ import http from './http'
 export const listStudents = () => http.get('/evaluation/students')
 export const createStudent = (data) => http.post('/evaluation/students', data)
 export const updateStudent = (id, data) => http.put(`/evaluation/students/${id}`, data)
+/** 毕业冻结：立即生效，冻结后学生端申报入口禁用，服务端提交接口同步拦截。 */
+export const freezeStudent = (id, reason) => http.post(`/evaluation/students/${id}/freeze`, { reason })
+/** 管理员手动解冻（延期毕业、复学等），原因必填并写入审计日志。 */
+export const unfreezeStudent = (id, reason) => http.post(`/evaluation/students/${id}/unfreeze`, { reason })
 
 // ---------------- 申报周期 ----------------
 export const listPeriods = () => http.get('/evaluation/periods')
@@ -36,12 +40,30 @@ export const getSubmission = (id) => http.get(`/evaluation/submissions/${id}`)
 export const duplicateHint = (params) => http.get('/evaluation/submissions/duplicate-hint', { params })
 export const createSubmission = (data) => http.post('/evaluation/submissions', data)
 export const updateSubmission = (id, data) => http.put(`/evaluation/submissions/${id}`, data)
-export const deleteSubmission = (id) => http.delete(`/evaluation/submissions/${id}`)
+export const deleteSubmission = (id, reason = '学生主动撤回申报') =>
+  http.delete(`/evaluation/submissions/${id}`, { params: { reason } })
+export const startSubmissionReview = (id) => http.post(`/evaluation/submissions/${id}/review/start`)
+export const withdrawSubmissionReview = (id, reason) =>
+  http.post(`/evaluation/submissions/${id}/review/withdraw`, { reason })
 export const reviewSubmission = (id, data) => http.put(`/evaluation/submissions/${id}/review`, data)
 export const batchReview = (data) => http.post('/evaluation/submissions/batch-review', data)
 export const submissionAudit = (id) => http.get(`/evaluation/submissions/${id}/audit`)
+/** 驳回/退回补充/标记无效可选的预设原因。 */
+export const listRejectionReasons = () => http.get('/evaluation/submissions/rejection-reasons')
+/** 单条申报的完整状态流转链。 */
+export const submissionTransitions = (id) => http.get(`/evaluation/submissions/${id}/transitions`)
+/** 服务端生成申报清单：返回文件标识与下载链接，不走浏览器拼装。 */
+export const createSubmissionExport = (data) => http.post('/evaluation/submissions/exports', data)
+export const submissionExportMeta = () => http.get('/evaluation/submissions/exports/meta')
+export const downloadSubmissionExport = (fileId) =>
+  http.get(`/evaluation/submissions/exports/${fileId}/download`, { responseType: 'blob' })
+/** 管理员检索导出留痕；日志只追加，不提供删除接口。 */
+export const listSubmissionExportLogs = (params) =>
+  http.get('/evaluation/submissions/export-logs', { params })
 export const exportSubmissions = (periodId) =>
   http.get('/evaluation/submissions/export', { params: { periodId }, responseType: 'blob' })
+export const exportSubmissionTransitions = (periodId) =>
+  http.get('/evaluation/submissions/transitions/export', { params: { periodId }, responseType: 'blob' })
 
 // ---------------- 材料 ----------------
 export const listMaterials = (submissionId) => http.get(`/evaluation/submissions/${submissionId}/materials`)
@@ -52,7 +74,8 @@ export const uploadMaterial = (submissionId, file) => {
     headers: { 'Content-Type': 'multipart/form-data' }
   })
 }
-export const deleteMaterial = (id) => http.delete(`/evaluation/materials/${id}`)
+export const deleteMaterial = (id, reason) =>
+  http.delete(`/evaluation/materials/${id}`, { params: { reason } })
 export const materialPreviewUrl = (id) => `/api/evaluation/materials/${id}/preview`
 
 // ---------------- 水印样式（管理员） ----------------
@@ -72,7 +95,8 @@ export const uploadGradeImport = (file, params) => {
 export const listGradeImports = (params) => http.get('/evaluation/grades/imports', { params })
 export const getGradeImport = (id) => http.get(`/evaluation/grades/imports/${id}`)
 export const confirmGradeImport = (id) => http.post(`/evaluation/grades/imports/${id}/confirm`)
-export const deleteGradeImport = (id) => http.delete(`/evaluation/grades/imports/${id}`)
+export const deleteGradeImport = (id, reason) =>
+  http.delete(`/evaluation/grades/imports/${id}`, { params: { reason } })
 export const gradePrecheck = (params) => http.get('/evaluation/grades/precheck', { params })
 export const gradeTemplateUrl = '/api/evaluation/grades/template'
 
@@ -92,3 +116,13 @@ export const listRevisions = (academicYear, classCode) =>
 export const listNotifications = () => http.get('/evaluation/calculation/notifications')
 export const exportScores = (academicYear, classCode) =>
   http.get('/evaluation/calculation/export', { params: { academicYear, classCode }, responseType: 'blob' })
+
+// ---------------- 审计日志 ----------------
+/** 管理员检索结构化审计日志；学生冻结/解冻按 objectType=STUDENT 查询。 */
+export const listAuditLogs = (params) => http.get('/evaluation/audit/logs', { params })
+export const getAuditLog = (id) => http.get(`/evaluation/audit/logs/${id}`)
+export const auditMeta = () => http.get('/evaluation/audit/meta')
+export const auditArchives = () => http.get('/evaluation/audit/archives')
+export const listAuditAccessLogs = (params) => http.get('/evaluation/audit/access-logs', { params })
+export const exportAuditLogs = (params) =>
+  http.get('/evaluation/audit/logs/export', { params, responseType: 'blob' })

@@ -11,6 +11,7 @@ const userStore = useUserStore()
 const form = reactive({ username: 'superadmin', password: '123456' })
 const loading = ref(false)
 const error = ref('')
+const frozenNotice = ref('')
 
 const demoAccounts = [
   { username: 'superadmin', label: '超级管理员', desc: '全部权限 + 三级审核' },
@@ -22,6 +23,12 @@ const fill = (account) => {
   form.username = account.username
   form.password = '123456'
   error.value = ''
+  frozenNotice.value = ''
+}
+
+const enter = () => {
+  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/home'
+  router.replace(redirect)
 }
 
 const submit = async () => {
@@ -33,8 +40,12 @@ const submit = async () => {
   error.value = ''
   try {
     await userStore.login(form.username.trim(), form.password)
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/home'
-    router.replace(redirect)
+    // 登录环节校验账号状态：冻结账号可继续查看历史，但明确提示不可申报。
+    if (userStore.frozen) {
+      frozenNotice.value = `${userStore.frozenMessage}。冻结前已提交的申报仍会按原流程审核，历史结果可继续查看。`
+      return
+    }
+    enter()
   } catch (e) {
     error.value = e.message || '登录失败'
   } finally {
@@ -71,7 +82,14 @@ const submit = async () => {
           />
         </label>
         <p v-if="error" class="login__error">{{ error }}</p>
-        <button class="btn btn--grad login__submit" :disabled="loading">
+        <div v-if="frozenNotice" class="login__frozen">
+          <b>账号已冻结，无法申报</b>
+          <p>{{ frozenNotice }}</p>
+          <button type="button" class="btn btn--outline btn--sm" @click="enter">
+            仅查看历史结果，进入系统
+          </button>
+        </div>
+        <button class="btn btn--grad login__submit" :disabled="loading || Boolean(frozenNotice)">
           <LIcon name="LogOut" style="transform: rotate(180deg)" />
           {{ loading ? '登录中…' : '登录' }}
         </button>
@@ -169,6 +187,29 @@ const submit = async () => {
   font-size: 12.5px;
   color: var(--danger);
   text-align: center;
+}
+
+.login__frozen {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--danger);
+  border-radius: 10px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.login__frozen b {
+  font-size: 13.5px;
+}
+
+.login__frozen .btn {
+  align-self: flex-start;
+  color: var(--danger);
+  border-color: var(--danger);
 }
 
 .login__submit {

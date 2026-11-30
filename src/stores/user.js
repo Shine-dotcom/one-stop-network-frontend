@@ -29,6 +29,10 @@ export const useUserStore = defineStore('user', {
         )
       )
     },
+    /** 账号是否已冻结：登录响应与 /api/auth/me 都带该标识，页面据此隐藏/置灰申报入口。 */
+    frozen: (s) => Boolean(s.user?.frozen),
+    frozenMessage: (s) => s.user?.frozenMessage || '账号已冻结，无法申报',
+    frozenReason: (s) => s.user?.frozenReason || '',
     profile: (s) => ({
       name: s.user?.name || '未登录',
       role: s.user ? `${s.user.roleLabels.join(' / ')} · 学生社区` : '未登录',

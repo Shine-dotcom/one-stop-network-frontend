@@ -14,6 +14,7 @@ import {
   listStudents,
   listSubmissions,
   readInboxNotification,
+  submissionTransitions,
   updateSubmission,
   uploadMaterial
 } from '@/api/evaluation'
@@ -32,6 +33,9 @@ const periodId = ref(null)
 const student = ref(null)
 const records = ref([])
 const materials = reactive({})
+const transitions = reactive({})
+const transitionOpen = reactive({})
+const transitionLoading = reactive({})
 const notifications = ref([])
 const modal = ref(false)
 const editingId = ref(null)
@@ -50,9 +54,12 @@ const CATEGORY_LABELS = {
 }
 const STATUS_META = {
   PENDING: { label: '待审核', cls: 'badge--warning' },
+  IN_REVIEW: { label: '审核中', cls: 'badge--primary' },
   APPROVED: { label: '已通过', cls: 'badge--success' },
   REJECTED: { label: '已驳回', cls: 'badge--danger' },
-  DUPLICATE: { label: '重复申报', cls: 'badge--info' }
+  RETURNED: { label: '退回补充', cls: 'badge--warning' },
+  DUPLICATE: { label: '重复申报', cls: 'badge--info' },
+  INVALID: { label: '已标记无效', cls: 'badge--danger' }
 }
 const MATERIAL_STATUS = {
   PROCESSING: { label: '水印生成中', cls: 'badge--warning' },
@@ -74,7 +81,11 @@ const status = computed(() => {
   if (p.status === 'NOT_OPENED') return { key: 'UPCOMING', label: '未开启', cls: 'badge--warning' }
   return { key: 'CLOSED', label: '已关闭', cls: 'badge--info' }
 })
-const writable = computed(() => status.value.key === 'OPEN')
+/** 账号冻结状态来自学生档案，登录响应与列表接口都会返回；冻结即时生效，历史记录仍可查看。 */
+const frozen = computed(() => Boolean(student.value?.graduatedFrozen))
+const frozenReason = computed(() => student.value?.frozenReason || '')
+const frozenAt = computed(() => student.value?.frozenAt || null)
+const writable = computed(() => status.value.key === 'OPEN' && !frozen.value)
 
 const deadlineText = computed(() => {
   const p = currentPeriod.value
@@ -159,6 +170,10 @@ async function loadPage() {
 async function loadRecords() {
   if (!periodId.value) return
   records.value = (await listSubmissions(periodId.value)) || []
+  records.value.forEach((row) => {
+    transitionOpen[row.id] = false
+    delete transitions[row.id]
+  })
   await Promise.all(
     records.value.map(async (row) => {
       try {
@@ -172,6 +187,25 @@ async function loadRecords() {
   records.value.forEach((row) => {
     if ((materials[row.id] || []).some((m) => m.status === 'PROCESSING')) watchWatermark(row.id)
   })
+}
+
+/** 按需加载单条申报的完整流转链，学生只可查看本人申报。 */
+async function toggleTransitions(row) {
+  if (transitionOpen[row.id]) {
+    transitionOpen[row.id] = false
+    return
+  }
+  transitionOpen[row.id] = true
+  if (transitions[row.id]) return
+  transitionLoading[row.id] = true
+  try {
+    transitions[row.id] = (await submissionTransitions(row.id)) || []
+  } catch (e) {
+    notice.value = e.message || '加载流转记录失败'
+    transitionOpen[row.id] = false
+  } finally {
+    transitionLoading[row.id] = false
+  }
 }
 
 const pollingIds = new Set()
@@ -338,9 +372,20 @@ async function persistSubmission(payload) {
 
 async function withdraw(row) {
   if (!writable.value) return
-  if (!window.confirm(`确认撤回「${row.title}」？撤回后该申报及其材料将被删除。`)) return
+  if (
+    !window.confirm(
+      `确认撤回「${row.title}」？撤回后该申报标记为已撤回，材料与完整流转记录仍保留，可在审核端追溯。`
+    )
+  )
+    return
+  const reason = window.prompt('请填写撤回原因（将写入流转记录）', '学生主动撤回申报')
+  if (reason === null) return
+  if (!reason.trim()) {
+    error.value = '撤回原因不能为空'
+    return
+  }
   try {
-    await deleteSubmission(row.id)
+    await deleteSubmission(row.id, reason.trim())
     await loadRecords()
   } catch (e) {
     error.value = e.message || '撤回失败'
@@ -349,9 +394,15 @@ async function withdraw(row) {
 
 async function removeMaterial(row, material) {
   if (!writable.value) return
-  if (!window.confirm(`确认删除材料「${material.filename || '附件'}」？`)) return
+  if (!window.confirm(`确认删除材料「${material.filename || '附件'}」？删除后仅隐藏，文件和审计记录仍保留。`)) return
+  const reason = window.prompt('请填写删除材料原因（必填）', '材料上传错误，需重新上传')
+  if (reason === null) return
+  if (!reason.trim()) {
+    error.value = '删除材料原因不能为空'
+    return
+  }
   try {
-    await deleteMaterial(material.id)
+    await deleteMaterial(material.id, reason.trim())
     materials[row.id] = (await listMaterials(row.id)) || []
   } catch (e) {
     error.value = e.message || '删除材料失败'
@@ -388,6 +439,22 @@ async function dismissNotification(item) {
       </button>
     </section>
 
+    <div v-if="frozen" class="alert alert--frozen">
+      <LIcon name="Lock" :size="16" />
+      <div>
+        <b>账号已冻结，无法申报</b>
+        <p class="text-xs">
+          冻结即时生效：新增、修改、撤回与材料上传均已停用。冻结前已提交、处于待审核或审核中的申报仍会按原流程审核，
+          已通过的历史结果可继续查看。
+        </p>
+        <p v-if="frozenReason || frozenAt" class="text-xs">
+          <template v-if="frozenReason">冻结原因：{{ frozenReason }}</template>
+          <template v-if="frozenReason && frozenAt"> · </template>
+          <template v-if="frozenAt">冻结时间：{{ formatDateTime(frozenAt) }}</template>
+        </p>
+      </div>
+    </div>
+
     <div v-if="error" class="alert">
       <LIcon name="TriangleAlert" :size="16" />
       <span>{{ error }}</span>
@@ -413,6 +480,7 @@ async function dismissNotification(item) {
       <section class="apply__hero card" :class="`is-${status.key.toLowerCase()}`">
         <div class="apply__hero-main">
           <span class="badge" :class="status.cls">{{ status.label }}</span>
+          <span v-if="frozen" class="badge badge--danger">账号已冻结</span>
           <h3>{{ currentPeriod ? periodLabel(currentPeriod) : '' }}</h3>
           <p v-if="status.key === 'OPEN'" class="text-sm">
             截止 {{ deadlineText }} <b class="apply__countdown">{{ countdown }}</b>
@@ -424,6 +492,9 @@ async function dismissNotification(item) {
             申报通道已关闭，填报、材料上传与撤回均已锁定，历史记录仅供查看。
           </p>
           <p v-else class="text-sm">该周期已归档，仅可查看历史记录。</p>
+          <p v-if="frozen" class="text-sm">
+            账号已冻结，无法申报；冻结前已提交的申报仍由审核环节按原流程处理，历史结果可继续查看。
+          </p>
         </div>
         <div class="apply__hero-side">
           <select v-if="periods.length > 1" v-model="periodId" class="select" @change="onPeriodChange">
@@ -451,21 +522,23 @@ async function dismissNotification(item) {
           <h3 class="card__title"><LIcon name="ListTodo" :size="17" /> 我的申报</h3>
           <div class="apply__actions">
             <span class="text-xs text-3">共 {{ records.length }} 条</span>
-            <button class="btn btn--primary btn--sm" :disabled="!writable" @click="openCreate">
+            <button v-if="!frozen" class="btn btn--primary btn--sm" :disabled="!writable" @click="openCreate">
               <LIcon name="Plus" :size="15" /> 新增申报
             </button>
+            <span v-else class="badge badge--danger">申报入口已冻结</span>
           </div>
         </header>
         <p v-if="!writable" class="apply__lock">
           <LIcon name="Lock" :size="14" />
-          {{ status.key === 'UPCOMING' ? '通道尚未开启，暂时无法填报' : '通道已关闭，仅可查看历史申报记录' }}
+          <template v-if="frozen">账号已冻结，无法申报；仅可查看历史申报记录</template>
+          <template v-else>{{ status.key === 'UPCOMING' ? '通道尚未开启，暂时无法填报' : '通道已关闭，仅可查看历史申报记录' }}</template>
         </p>
 
         <div v-if="!records.length" class="apply__empty">
           <EmptyState
             icon="ClipboardList"
             title="暂无申报记录"
-            :hint="writable ? '点击右上角「新增申报」开始填报。' : '通道开放后可在此填报加分项目。'"
+            :hint="frozen ? '账号已冻结，无法发起新申报；历史申报与审核结果仍可查看。' : writable ? '点击右上角「新增申报」开始填报。' : '通道开放后可在此填报加分项目。'"
           />
         </div>
         <div v-else class="apply__list">
@@ -481,7 +554,15 @@ async function dismissNotification(item) {
                 {{ formatDateTime(row.updatedAt) }}
               </p>
               <p v-if="row.description" class="text-sm apply__desc">{{ row.description }}</p>
-              <p v-if="row.rejectionReason" class="apply__reject">审核意见：{{ row.rejectionReason }}</p>
+              <p v-if="row.rejectionReason" class="apply__reject">
+                {{ row.status === 'PENDING' ? '上次审核意见' : '审核意见' }}：{{ row.rejectionReason }}
+                <span v-if="row.reviewerName || row.reviewedAt" class="text-3">
+                  （{{ row.reviewerName || '审核人' }} · {{ formatDateTime(row.reviewedAt) }}）
+                </span>
+              </p>
+              <p v-if="row.status === 'REJECTED' || row.status === 'RETURNED'" class="text-3 text-xs apply__resubmit-hint">
+                可依据上述理由修改材料后重新提交；重新提交会生成新的审核流转，原驳回记录不会被删除或覆盖。
+              </p>
 
               <div v-if="materials[row.id]?.length" class="apply__files">
                 <button
@@ -516,12 +597,33 @@ async function dismissNotification(item) {
               <p v-else class="text-3 text-xs">暂无证明材料</p>
             </div>
             <div class="apply__item-actions">
-              <button class="btn btn--outline btn--sm" :disabled="!writable" @click="openEdit(row)">
+              <button class="btn btn--ghost btn--sm" @click="toggleTransitions(row)">
+                <LIcon name="History" :size="14" />
+                {{ transitionOpen[row.id] ? '收起流转' : '流转记录' }}
+              </button>
+              <button class="btn btn--outline btn--sm" :disabled="!writable" :title="frozen ? '账号已冻结，无法申报' : ''" @click="openEdit(row)">
                 <LIcon name="SquarePen" :size="14" /> 修改
               </button>
-              <button class="btn btn--ghost btn--sm eval__danger" :disabled="!writable" @click="withdraw(row)">
+              <button class="btn btn--ghost btn--sm eval__danger" :disabled="!writable" :title="frozen ? '账号已冻结，无法申报' : ''" @click="withdraw(row)">
                 <LIcon name="Trash2" :size="14" /> 撤回
               </button>
+            </div>
+            <div v-if="transitionOpen[row.id]" class="apply__transitions">
+              <div v-if="transitionLoading[row.id]" class="text-3 text-xs">加载中…</div>
+              <p v-else-if="!transitions[row.id]?.length" class="text-3 text-xs">暂无流转记录</p>
+              <ul v-else>
+                <li v-for="log in transitions[row.id]" :key="log.id" class="apply__transition-item">
+                  <span class="badge badge--primary">{{ log.actionLabel || log.action }}</span>
+                  <span class="text-xs">
+                    {{ log.fromStatusLabel || '—' }} → {{ log.toStatusLabel || '已撤回/删除' }}
+                  </span>
+                  <p v-if="log.reason" class="text-xs apply__transition-reason">{{ log.reason }}</p>
+                  <p v-if="log.remark" class="text-3 text-xs">备注：{{ log.remark }}</p>
+                  <p class="text-3 text-xs">
+                    {{ log.actorName || '本人' }} · {{ formatDateTime(log.createdAt) }}
+                  </p>
+                </li>
+              </ul>
             </div>
           </article>
         </div>
@@ -645,6 +747,18 @@ async function dismissNotification(item) {
   background: var(--warning-soft);
   color: var(--warning);
 }
+.alert--frozen {
+  align-items: flex-start;
+  border: 1px solid var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.alert--frozen b {
+  font-size: 13.5px;
+}
+.alert--frozen p {
+  margin-top: 2px;
+}
 .alert--ok {
   background: var(--success-soft);
   color: var(--success);
@@ -751,6 +865,7 @@ async function dismissNotification(item) {
 }
 .apply__item {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 16px;
   padding: 16px;
@@ -779,6 +894,35 @@ async function dismissNotification(item) {
 .apply__reject {
   color: var(--danger);
   font-size: 12.5px;
+}
+.apply__resubmit-hint {
+  color: var(--warning);
+}
+.apply__transitions {
+  flex-basis: 100%;
+  margin-top: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.apply__transitions ul {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 14px;
+  list-style: disc;
+}
+.apply__transition-item {
+  font-size: 12.5px;
+}
+.apply__transition-item .badge {
+  margin-right: 6px;
+}
+.apply__transition-reason {
+  margin-top: 2px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 .apply__files {
   display: flex;

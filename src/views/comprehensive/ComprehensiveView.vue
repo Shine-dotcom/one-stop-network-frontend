@@ -45,9 +45,12 @@ const CATEGORY_LABEL = {
 }
 const STATUS_META = {
   PENDING: { label: '待审核', cls: 'badge--warning' },
+  IN_REVIEW: { label: '审核中', cls: 'badge--primary' },
   APPROVED: { label: '已通过', cls: 'badge--success' },
   REJECTED: { label: '已驳回', cls: 'badge--danger' },
-  DUPLICATE: { label: '重复申报', cls: 'badge--info' }
+  RETURNED: { label: '退回补充', cls: 'badge--warning' },
+  DUPLICATE: { label: '重复申报', cls: 'badge--info' },
+  INVALID: { label: '已标记无效', cls: 'badge--danger' }
 }
 
 const periodLabel = (p) => `${p.academicYear} · ${p.className}`
