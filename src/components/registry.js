@@ -102,6 +102,8 @@ export {
   Asterisk,
   ListChecks,
   Info,
-  Crosshair
+  Crosshair,
+  RefreshCw,
+  Package
 } from 'lucide-vue-next'
 

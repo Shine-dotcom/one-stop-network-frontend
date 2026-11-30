@@ -111,6 +111,18 @@ const routes = [
         meta: { title: '问卷调查系统', icon: 'ClipboardList' }
       },
       {
+        path: 'survey/new',
+        name: 'survey-new',
+        component: () => import('@/views/survey/SurveyEditorView.vue'),
+        meta: { title: '新建问卷', hidden: true, requiresAuth: true }
+      },
+      {
+        path: 'survey/:id/edit',
+        name: 'survey-edit',
+        component: () => import('@/views/survey/SurveyEditorView.vue'),
+        meta: { title: '编辑问卷', hidden: true, requiresAuth: true }
+      },
+      {
         path: 'survey/:id',
         name: 'survey-detail',
         component: () => import('@/views/survey/SurveyDetailView.vue'),

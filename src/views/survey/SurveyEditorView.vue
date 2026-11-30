@@ -146,12 +146,17 @@ function applyView(view) {
     maxFiles: q.maxFiles ?? 1
   }))
   dirty.value = false
+  lastSavedAt.value = new Date()
   suppressWatch.value = false
 }
 
 async function load() {
   if (!surveyId.value) {
+    suppressWatch.value = true
     form.questions.push(blankQuestion())
+    suppressWatch.value = false
+    dirty.value = false
+    lastSavedAt.value = null
     return
   }
   loading.value = true
@@ -482,9 +487,14 @@ function beforeUnload(event) {
 }
 
 let autoTimer = null
+function releaseDrag() {
+  dragEnabled.value = false
+}
+
 onMounted(() => {
   load()
   window.addEventListener('beforeunload', beforeUnload)
+  window.addEventListener('mouseup', releaseDrag)
   autoTimer = setInterval(() => {
     if (dirty.value && !saving.value && !loading.value && !readonly.value) save({ silent: true })
   }, 5000)
@@ -492,6 +502,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', beforeUnload)
+  window.removeEventListener('mouseup', releaseDrag)
   clearInterval(autoTimer)
   clearTimeout(orderTimer)
 })
