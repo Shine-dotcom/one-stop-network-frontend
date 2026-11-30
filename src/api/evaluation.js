@@ -12,13 +12,28 @@ export const updateStudent = (id, data) => http.put(`/evaluation/students/${id}`
 
 // ---------------- 申报周期 ----------------
 export const listPeriods = () => http.get('/evaluation/periods')
+export const listPeriodClasses = () => http.get('/evaluation/periods/classes')
 export const createPeriod = (data) => http.post('/evaluation/periods', data)
+export const createSchoolWidePeriods = (data) => http.post('/evaluation/periods/school-wide', data)
 export const updatePeriod = (id, data) => http.put(`/evaluation/periods/${id}`, data)
+export const openPeriod = (id) => http.post(`/evaluation/periods/${id}/open`)
+export const closePeriod = (id) => http.post(`/evaluation/periods/${id}/close`)
+export const extendPeriod = (id, closeAt) => http.post(`/evaluation/periods/${id}/extend`, { closeAt })
+export const cancelScheduledOpen = (id) => http.delete(`/evaluation/periods/${id}/schedule/open`)
 export const archivePeriod = (id) => http.post(`/evaluation/periods/${id}/archive`)
+export const periodAudit = (id) => http.get(`/evaluation/periods/${id}/audit`)
+
+// ---------------- 站内通知 ----------------
+export const listInboxNotifications = () => http.get('/evaluation/notifications')
+export const unreadInboxCount = () => http.get('/evaluation/notifications/unread-count')
+export const readInboxNotification = (id) => http.post(`/evaluation/notifications/${id}/read`)
+export const readAllInboxNotifications = () => http.post('/evaluation/notifications/read-all')
 
 // ---------------- 申报记录 ----------------
 export const listSubmissions = (periodId) => http.get('/evaluation/submissions', { params: { periodId } })
 export const getSubmission = (id) => http.get(`/evaluation/submissions/${id}`)
+/** 提交前软提醒：返回同类别/同事项的已有申报，不阻断提交。 */
+export const duplicateHint = (params) => http.get('/evaluation/submissions/duplicate-hint', { params })
 export const createSubmission = (data) => http.post('/evaluation/submissions', data)
 export const updateSubmission = (id, data) => http.put(`/evaluation/submissions/${id}`, data)
 export const deleteSubmission = (id) => http.delete(`/evaluation/submissions/${id}`)
@@ -39,6 +54,10 @@ export const uploadMaterial = (submissionId, file) => {
 }
 export const deleteMaterial = (id) => http.delete(`/evaluation/materials/${id}`)
 export const materialPreviewUrl = (id) => `/api/evaluation/materials/${id}/preview`
+
+// ---------------- 水印样式（管理员） ----------------
+export const getWatermarkStyle = () => http.get('/evaluation/watermark-style')
+export const updateWatermarkStyle = (data) => http.put('/evaluation/watermark-style', data)
 
 // ---------------- 成绩与计算 ----------------
 export const listScores = (academicYear, classCode) =>

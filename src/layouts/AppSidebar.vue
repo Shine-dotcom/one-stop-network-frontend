@@ -35,6 +35,7 @@ const navGroups = computed(() => {
         { to: '/profile', title: '个人空间', icon: 'UserRound' },
         { to: '/messages', title: '消息通知', icon: 'Bell', badge: 'unread' },
         { to: '/comprehensive', title: '综测成绩通知', icon: 'Trophy' },
+        ...(userStore.isLoggedIn ? [{ to: '/evaluation/apply', title: '综测申报', icon: 'Send' }] : []),
         { to: '/survey', title: '问卷调查系统', icon: 'ClipboardList' }
       ]
     },

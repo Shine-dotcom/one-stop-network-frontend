@@ -10,21 +10,32 @@ import EmptyState from '@/components/EmptyState.vue'
 import {
   archivePeriod,
   batchReview,
+  cancelScheduledOpen,
+  closePeriod,
   createPeriod,
+  createSchoolWidePeriods,
   createStudent,
   exportSubmissions,
+  extendPeriod,
+  getWatermarkStyle,
+  listMaterials,
   listNotifications,
+  listPeriodClasses,
   listPeriods,
   listStudents,
   listSubmissions,
   listTasks,
+  materialPreviewUrl,
+  openPeriod,
+  periodAudit,
   previewRecalculate,
   recalculate,
   retryTask,
   reviewSubmission,
   submissionAudit,
   updatePeriod,
-  updateStudent
+  updateStudent,
+  updateWatermarkStyle
 } from '@/api/evaluation'
 
 /* ---------------- 常量映射 ---------------- */
@@ -40,7 +51,7 @@ const REVIEW_STATUS = {
   PENDING: { label: '待审核', cls: 'badge--warning' },
   APPROVED: { label: '已通过', cls: 'badge--success' },
   REJECTED: { label: '已驳回', cls: 'badge--danger' },
-  DUPLICATE: { label: '重复提交', cls: 'badge--info' }
+  DUPLICATE: { label: '重复申报', cls: 'badge--info' }
 }
 
 const TASK_STATUS = {
@@ -60,7 +71,19 @@ const TASK_TYPE_LABELS = {
 const REVIEW_KIND_TITLE = {
   APPROVED: '通过审核',
   REJECTED: '驳回申报',
-  DUPLICATE: '标记为重复提交'
+  DUPLICATE: '标记为重复申报'
+}
+
+const AUDIT_ACTION_LABELS = {
+  DUPLICATE_MARKED: '重复判定',
+  DUPLICATE_RISK_ACKNOWLEDGED: '重复申报软提醒确认',
+  DUPLICATE_IMAGE_EVIDENCE: '相似图片提示',
+  MATERIAL_OVERWRITTEN: '近似图片覆盖',
+  MATERIAL_UPLOAD: '材料上传',
+  MATERIAL_DELETE: '材料删除',
+  SAVED: '申报保存',
+  REVIEWED: '审核',
+  DELETED: '撤回删除'
 }
 
 const CATEGORY_FALLBACK = '—'
@@ -126,21 +149,84 @@ const tabs = [
   { key: 'periods', label: '申报周期', icon: 'CalendarDays' },
   { key: 'students', label: '学生档案', icon: 'GraduationCap' },
   { key: 'submissions', label: '申报审核', icon: 'ClipboardList' },
-  { key: 'calc', label: '计算任务', icon: 'BarChart3' }
+  { key: 'calc', label: '计算任务', icon: 'BarChart3' },
+  { key: 'watermark', label: '水印设置', icon: 'Stamp' }
 ]
 
 /* ========================================================
    一、申报周期
    ======================================================== */
+const PERIOD_STATUS = {
+  NOT_OPENED: { label: '未开启', cls: 'badge--warning' },
+  OPEN: { label: '开放中', cls: 'badge--success' },
+  CLOSED: { label: '已关闭', cls: 'badge--info' }
+}
+const PERIOD_ACTION_LABELS = {
+  PERIOD_CREATED: '创建周期',
+  PERIOD_UPDATED: '编辑周期',
+  PERIOD_MANUALLY_OPENED: '手动开启',
+  PERIOD_AUTO_OPENED: '预约自动开启',
+  PERIOD_CLOSED: '手动关闭',
+  PERIOD_AUTO_CLOSED: '预约自动关闭',
+  PERIOD_EXTENDED: '延长截止',
+  PERIOD_SCHEDULE_CANCELLED: '取消预约开启',
+  PERIOD_ARCHIVED: '归档周期',
+  PERIOD_REMINDER_SENT: '发送临期提醒'
+}
+
 const periods = ref([])
 const periodsLoading = ref(false)
 const periodModal = ref(false)
 const editingPeriodId = ref(null)
 const periodSubmitting = ref(false)
-const periodForm = reactive({ academicYear: '', className: '', openAt: '', closeAt: '', enabled: true })
+const periodForm = reactive({
+  academicYear: '',
+  className: '',
+  term: '全学年',
+  openAt: '',
+  closeAt: '',
+  reminderHours: '',
+  openNow: true
+})
+
+const extendModal = ref(false)
+const extendSubmitting = ref(false)
+const extendPeriodRow = ref(null)
+const extendForm = reactive({ closeAt: '' })
+
+const periodAuditModal = ref(false)
+const periodAuditLoading = ref(false)
+const periodAuditRows = ref([])
+const periodAuditTarget = ref(null)
+
+const schoolWideModal = ref(false)
+const schoolWideSubmitting = ref(false)
+const classesLoading = ref(false)
+const schoolClassOptions = ref([])
+const schoolWideForm = reactive({
+  academicYear: '',
+  term: '全学年',
+  classNames: [],
+  openAt: '',
+  closeAt: '',
+  reminderHours: ''
+})
 
 const activePeriods = computed(() => periods.value.filter((period) => !period.archived))
 const periodOptions = computed(() => activePeriods.value)
+const editingPeriod = computed(() => periods.value.find((period) => period.id === editingPeriodId.value) || null)
+
+const periodStatusOf = (period) => {
+  if (period.archived) return { label: '已归档', cls: 'badge--info' }
+  return PERIOD_STATUS[period.status] || { label: period.status || '未开启', cls: 'badge--warning' }
+}
+
+const reminderLabel = (hours) => {
+  if (hours === null || hours === undefined || hours === '') return '不提醒'
+  const value = Number(hours)
+  if (value % 24 === 0) return `截止前 ${value / 24} 天`
+  return `截止前 ${value} 小时`
+}
 
 const loadPeriods = async () => {
   periodsLoading.value = true
@@ -157,9 +243,11 @@ const openPeriodModal = (period = null) => {
   editingPeriodId.value = period ? period.id : null
   periodForm.academicYear = period?.academicYear || ''
   periodForm.className = period?.className || ''
+  periodForm.term = period?.term || '全学年'
   periodForm.openAt = toLocalInput(period?.openAt)
   periodForm.closeAt = toLocalInput(period?.closeAt)
-  periodForm.enabled = period ? Boolean(period.enabled) : true
+  periodForm.reminderHours = period?.reminderHours ?? ''
+  periodForm.openNow = period ? false : true
   periodModal.value = true
 }
 
@@ -168,24 +256,29 @@ const submitPeriod = async () => {
   const className = periodForm.className.trim()
   if (!academicYear) return notify('error', '学年不能为空')
   if (!className) return notify('error', '班级不能为空')
-  if (!periodForm.openAt || !periodForm.closeAt) return notify('error', '开放时间与关闭时间均不能为空')
+  if (!periodForm.closeAt) return notify('error', '关闭时间不能为空')
 
-  const open = new Date(periodForm.openAt)
   const close = new Date(periodForm.closeAt)
-  if (Number.isNaN(open.getTime()) || Number.isNaN(close.getTime())) {
-    return notify('error', '时间格式不正确，请重新选择')
+  if (Number.isNaN(close.getTime())) return notify('error', '关闭时间格式不正确')
+  if (close <= new Date()) return notify('error', '关闭时间必须晚于当前时间')
+
+  let open = null
+  if (periodForm.openAt) {
+    open = new Date(periodForm.openAt)
+    if (Number.isNaN(open.getTime())) return notify('error', '开放时间格式不正确')
+    if (open >= close) return notify('error', '开放时间必须早于关闭时间')
   }
-  if (open >= close) return notify('error', '开放时间必须早于关闭时间')
 
   periodSubmitting.value = true
   try {
     const payload = {
       academicYear,
       className,
-      // 后端字段为 Instant，必须提交 ISO 字符串
-      openAt: open.toISOString(),
+      term: periodForm.term || '全学年',
+      openAt: open ? open.toISOString() : null,
       closeAt: close.toISOString(),
-      enabled: Boolean(periodForm.enabled)
+      reminderHours: periodForm.reminderHours === '' ? null : Number(periodForm.reminderHours),
+      openNow: Boolean(periodForm.openNow)
     }
     if (editingPeriodId.value) await updatePeriod(editingPeriodId.value, payload)
     else await createPeriod(payload)
@@ -199,8 +292,139 @@ const submitPeriod = async () => {
   }
 }
 
+const openSchoolWideModal = async () => {
+  schoolWideForm.academicYear = ''
+  schoolWideForm.term = '全学年'
+  schoolWideForm.classNames = []
+  schoolWideForm.openAt = ''
+  schoolWideForm.closeAt = ''
+  schoolWideForm.reminderHours = ''
+  schoolWideModal.value = true
+  classesLoading.value = true
+  try {
+    schoolClassOptions.value = await listPeriodClasses()
+    schoolWideForm.classNames = [...schoolClassOptions.value]
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    classesLoading.value = false
+  }
+}
+
+const toggleAllClasses = () => {
+  schoolWideForm.classNames =
+    schoolWideForm.classNames.length === schoolClassOptions.value.length ? [] : [...schoolClassOptions.value]
+}
+
+const submitSchoolWide = async () => {
+  if (!schoolWideForm.academicYear.trim()) return notify('error', '学年不能为空')
+  if (!schoolWideForm.classNames.length) return notify('error', '请至少选择一个班级')
+  if (!schoolWideForm.closeAt) return notify('error', '关闭时间不能为空')
+  const close = new Date(schoolWideForm.closeAt)
+  if (Number.isNaN(close.getTime()) || close <= new Date()) return notify('error', '关闭时间必须晚于当前时间')
+  let open = null
+  if (schoolWideForm.openAt) {
+    open = new Date(schoolWideForm.openAt)
+    if (Number.isNaN(open.getTime()) || open >= close) return notify('error', '开放时间必须早于关闭时间')
+  }
+  schoolWideSubmitting.value = true
+  try {
+    await createSchoolWidePeriods({
+      academicYear: schoolWideForm.academicYear.trim(),
+      term: schoolWideForm.term || '全学年',
+      classNames: schoolWideForm.classNames,
+      openAt: open ? open.toISOString() : null,
+      closeAt: close.toISOString(),
+      reminderHours: schoolWideForm.reminderHours === '' ? null : Number(schoolWideForm.reminderHours),
+      openNow: false
+    })
+    notify('success', `已为 ${schoolWideForm.classNames.length} 个班级创建统一申报周期`)
+    schoolWideModal.value = false
+    await loadPeriods()
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    schoolWideSubmitting.value = false
+  }
+}
+
+const manuallyOpenPeriod = async (period) => {  if (!window.confirm(`立即开启「${period.academicYear} · ${period.className}」？开启后学生端立刻出现申报入口。`)) return
+  try {
+    await openPeriod(period.id)
+    notify('success', '申报通道已开启')
+    await loadPeriods()
+  } catch (error) {
+    notifyError(error)
+  }
+}
+
+const manuallyClosePeriod = async (period) => {
+  if (
+    !window.confirm(
+      `确认关闭「${period.academicYear} · ${period.className}」？关闭后学生侧填报、材料上传、撤回全部锁定，未提交内容保留为草稿且不可修改。`
+    )
+  )
+    return
+  try {
+    await closePeriod(period.id)
+    notify('success', '申报通道已关闭，已进入审核环节')
+    await loadPeriods()
+  } catch (error) {
+    notifyError(error)
+  }
+}
+
+const cancelOpenSchedule = async (period) => {
+  if (!window.confirm(`取消「${period.academicYear} · ${period.className}」的预约开启？取消后只能手动开启。`)) return
+  try {
+    await cancelScheduledOpen(period.id)
+    notify('success', '已取消预约开启')
+    await loadPeriods()
+  } catch (error) {
+    notifyError(error)
+  }
+}
+
+const openExtendModal = (period) => {
+  extendPeriodRow.value = period
+  extendForm.closeAt = toLocalInput(period.closeAt)
+  extendModal.value = true
+}
+
+const submitExtend = async () => {
+  if (!extendForm.closeAt) return notify('error', '请选择新的关闭时间')
+  const close = new Date(extendForm.closeAt)
+  if (Number.isNaN(close.getTime())) return notify('error', '关闭时间格式不正确')
+  if (close <= new Date()) return notify('error', '新的关闭时间必须晚于当前时间')
+  extendSubmitting.value = true
+  try {
+    await extendPeriod(extendPeriodRow.value.id, close.toISOString())
+    notify('success', '截止时间已延长')
+    extendModal.value = false
+    await loadPeriods()
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    extendSubmitting.value = false
+  }
+}
+
+const viewPeriodAudit = async (period) => {
+  periodAuditTarget.value = period
+  periodAuditModal.value = true
+  periodAuditLoading.value = true
+  periodAuditRows.value = []
+  try {
+    periodAuditRows.value = await periodAudit(period.id)
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    periodAuditLoading.value = false
+  }
+}
+
 const archiveCurrentPeriod = async (period) => {
-  if (!window.confirm(`确认归档「${period.academicYear} · ${period.className}」？归档后周期禁用，且不可再修改。`)) return
+  if (!window.confirm(`确认归档「${period.academicYear} · ${period.className}」？归档后周期不可再修改。`)) return
   try {
     await archivePeriod(period.id)
     notify('success', '申报周期已归档')
@@ -335,19 +559,50 @@ const exportCurrent = async () => {
 }
 
 /* ----- 单条审核弹窗 ----- */
+const DUPLICATE_REASON_PREFIX = '重复申报，不予计分：'
 const reviewModal = ref(null)
 const reviewSubmitting = ref(false)
-const reviewForm = reactive({ score: '', reason: '' })
+const reviewForm = reactive({ score: '', reason: '', duplicateOfId: '' })
+const reviewMaterials = ref([])
+const reviewMaterialsLoading = ref(false)
 
-const openReview = (kind, item) => {
+const openReview = async (kind, item) => {
   reviewForm.score = ''
-  reviewForm.reason = ''
+  reviewForm.reason = kind === 'DUPLICATE' ? DUPLICATE_REASON_PREFIX : ''
+  reviewForm.duplicateOfId = ''
   reviewModal.value = { kind, item }
+  reviewMaterials.value = []
+  reviewMaterialsLoading.value = true
+  try {
+    reviewMaterials.value = (await listMaterials(item.id)) || []
+  } catch {
+    reviewMaterials.value = []
+  } finally {
+    reviewMaterialsLoading.value = false
+  }
 }
 
 const closeReview = () => {
   if (reviewSubmitting.value) return
   reviewModal.value = null
+}
+
+/** 同学生、同周期、同类别下的其他申报，供人工比对与选择保留条目。 */
+const sameCategoryRecords = (item) =>
+  submissions.value.filter(
+    (row) => row.id !== item.id && row.studentId === item.studentId && row.category === item.category
+  )
+const sameCategoryCount = (item) => sameCategoryRecords(item).length + 1
+const duplicateSiblings = computed(() => {
+  const current = reviewModal.value?.item
+  if (!current) return []
+  return sameCategoryRecords(current).filter((row) => row.status !== 'DUPLICATE')
+})
+const materialStatusLabel = (material) =>
+  material.status === 'READY' ? '已加水印' : material.status === 'FAILED' ? '水印失败' : '水印生成中'
+const openMaterialPreview = (material) => {
+  if (material.status && material.status !== 'READY') return
+  window.open(materialPreviewUrl(material.id), '_blank', 'noopener')
 }
 
 const parseScore = (raw) => {
@@ -363,17 +618,27 @@ const submitReview = async () => {
   if (modal.kind === 'APPROVED') {
     const score = parseScore(reviewForm.score)
     if (score === null) return notify('error', '分数格式不正确：最多 8 位整数、最多 4 位小数，可正可负')
-    payload = { status: 'APPROVED', approvedScore: score, rejectionReason: null }
+    payload = { status: 'APPROVED', approvedScore: score, rejectionReason: null, duplicateOfId: null }
   } else {
     const reason = reviewForm.reason.trim()
     if (!reason) return notify('error', '理由为必填项')
-    payload = { status: modal.kind, approvedScore: null, rejectionReason: reason }
+    if (modal.kind === 'DUPLICATE' && !reason.replace(DUPLICATE_REASON_PREFIX, '').trim()) {
+      return notify('error', '重复申报必须说明判定依据，系统会统一标注“重复申报，不予计分”')
+    }
+    payload = {
+      status: modal.kind,
+      approvedScore: null,
+      rejectionReason: reason,
+      duplicateOfId:
+        modal.kind === 'DUPLICATE' && reviewForm.duplicateOfId ? Number(reviewForm.duplicateOfId) : null
+    }
   }
 
   reviewSubmitting.value = true
   try {
     await reviewSubmission(modal.item.id, payload)
-    const resultText = modal.kind === 'APPROVED' ? '通过' : modal.kind === 'REJECTED' ? '驳回' : '标记为重复'
+    const resultText =
+      modal.kind === 'APPROVED' ? '通过' : modal.kind === 'REJECTED' ? '驳回' : '标记为重复申报'
     notify('success', `申报 #${modal.item.id} 已${resultText}`)
     reviewModal.value = null
     await loadSubmissions()
@@ -572,6 +837,75 @@ const retryCurrentTask = async (task) => {
 }
 
 /* ========================================================
+   五、水印设置
+   ======================================================== */
+const WATERMARK_POSITIONS = [
+  { value: 'TILE', label: '整页斜向平铺' },
+  { value: 'CENTER', label: '页面居中' },
+  { value: 'TOP_LEFT', label: '左上角' },
+  { value: 'TOP_RIGHT', label: '右上角' },
+  { value: 'BOTTOM_LEFT', label: '左下角' },
+  { value: 'BOTTOM_RIGHT', label: '右下角' }
+]
+const watermarkLoading = ref(false)
+const watermarkSaving = ref(false)
+const watermarkForm = reactive({
+  position: 'TILE',
+  opacity: 18,
+  fontSize: 28,
+  angle: -30,
+  color: '#C81E1E',
+  tileGap: 48,
+  extraText: '仅供本学年综测审核使用'
+})
+
+const loadWatermark = async () => {
+  watermarkLoading.value = true
+  try {
+    const style = (await getWatermarkStyle()) || {}
+    watermarkForm.position = style.position || 'TILE'
+    watermarkForm.opacity = style.opacity ?? 18
+    watermarkForm.fontSize = style.fontSize ?? 28
+    watermarkForm.angle = style.angle ?? -30
+    watermarkForm.color = style.color || '#C81E1E'
+    watermarkForm.tileGap = style.tileGap ?? 48
+    watermarkForm.extraText = style.extraText || ''
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    watermarkLoading.value = false
+  }
+}
+
+const submitWatermark = async () => {
+  watermarkSaving.value = true
+  try {
+    await updateWatermarkStyle({
+      position: watermarkForm.position,
+      opacity: Number(watermarkForm.opacity),
+      fontSize: Number(watermarkForm.fontSize),
+      angle: Number(watermarkForm.angle),
+      color: watermarkForm.color,
+      tileGap: Number(watermarkForm.tileGap),
+      extraText: watermarkForm.extraText.trim()
+    })
+    notify('success', '水印样式已保存，新上传材料立即生效；已归档材料保持原水印。')
+    await loadWatermark()
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    watermarkSaving.value = false
+  }
+}
+
+const watermarkPreviewStyle = computed(() => ({
+  color: watermarkForm.color,
+  opacity: Math.max(0.05, Math.min(0.6, Number(watermarkForm.opacity) / 100)),
+  transform: `rotate(${Number(watermarkForm.angle) || 0}deg)`,
+  fontSize: `${Math.max(10, Math.round(Number(watermarkForm.fontSize) * 0.55))}px`
+}))
+
+/* ========================================================
    生命周期
    ======================================================== */
 const switchTab = (key) => {
@@ -579,6 +913,7 @@ const switchTab = (key) => {
   if (key === 'periods') loadPeriods()
   else if (key === 'students') loadStudents()
   else if (key === 'submissions') openSubmissionsTab()
+  else if (key === 'watermark') loadWatermark()
   else {
     initCalc()
     loadNotifications()
@@ -589,6 +924,7 @@ const refreshCurrent = () => {
   if (tab.value === 'periods') loadPeriods()
   else if (tab.value === 'students') loadStudents()
   else if (tab.value === 'submissions') loadSubmissions()
+  else if (tab.value === 'watermark') loadWatermark()
   else {
     initCalc()
     loadNotifications()
@@ -641,6 +977,9 @@ onMounted(() => {
         <h3 class="card__title"><LIcon name="CalendarDays" :size="17" /> 申报周期</h3>
         <div class="eval__actions">
           <button class="btn btn--outline btn--sm" @click="loadPeriods">刷新</button>
+          <button class="btn btn--outline btn--sm" @click="openSchoolWideModal">
+            <LIcon name="Building2" :size="15" /> 全校统一
+          </button>
           <button class="btn btn--primary btn--sm" @click="openPeriodModal()">
             <LIcon name="Plus" :size="15" /> 新建周期
           </button>
@@ -660,37 +999,85 @@ onMounted(() => {
           <thead>
             <tr>
               <th>学年</th>
+              <th>学期</th>
               <th>班级</th>
-              <th>开放时间</th>
-              <th>关闭时间</th>
-              <th>启用</th>
-              <th>归档</th>
+              <th>状态</th>
+              <th>预约开启</th>
+              <th>截止时间</th>
+              <th>临期提醒</th>
               <th>操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="period in periods" :key="period.id">
               <td class="fw-6">{{ period.academicYear }}</td>
+              <td class="text-3 text-xs">{{ period.term || '全学年' }}</td>
               <td>{{ period.className }}</td>
-              <td class="text-3 text-xs">{{ formatDateTime(period.openAt) }}</td>
+              <td>
+                <span class="badge" :class="periodStatusOf(period).cls">
+                  {{ periodStatusOf(period).label }}
+                </span>
+              </td>
+              <td class="text-3 text-xs">
+                <template v-if="period.openAt">{{ formatDateTime(period.openAt) }}</template>
+                <template v-else>仅手动开启</template>
+                <span v-if="period.openedAt && period.status === 'OPEN'" class="text-3">
+                  <br />实际 {{ formatDateTime(period.openedAt) }}
+                </span>
+              </td>
               <td class="text-3 text-xs">{{ formatDateTime(period.closeAt) }}</td>
-              <td>
-                <span class="badge" :class="period.enabled ? 'badge--success' : ''">
-                  {{ period.enabled ? '已启用' : '未启用' }}
-                </span>
+              <td class="text-3 text-xs">
+                {{ reminderLabel(period.reminderHours) }}
+                <span v-if="period.reminderSentAt" class="badge badge--info">已提醒</span>
               </td>
               <td>
-                <span class="badge" :class="period.archived ? 'badge--warning' : ''">
-                  {{ period.archived ? '已归档' : '正常' }}
-                </span>
-              </td>
-              <td class="eval__actions">
-                <button class="btn btn--outline btn--sm" :disabled="period.archived" @click="openPeriodModal(period)">
-                  <LIcon name="SquarePen" :size="14" /> 编辑
-                </button>
-                <button class="btn btn--ghost btn--sm eval__danger" :disabled="period.archived" @click="archiveCurrentPeriod(period)">
-                  <LIcon name="Lock" :size="14" /> 归档
-                </button>
+                <div class="eval__actions">
+                  <button
+                    v-if="period.status === 'NOT_OPENED' && !period.archived"
+                    class="btn btn--primary btn--sm"
+                    @click="manuallyOpenPeriod(period)"
+                  >
+                    <LIcon name="Play" :size="14" /> 开启
+                  </button>
+                  <button
+                    v-if="period.status === 'OPEN' && !period.archived"
+                    class="btn btn--outline btn--sm"
+                    @click="manuallyClosePeriod(period)"
+                  >
+                    <LIcon name="Square" :size="14" /> 关闭
+                  </button>
+                  <button
+                    v-if="period.status === 'OPEN' && !period.archived"
+                    class="btn btn--outline btn--sm"
+                    @click="openExtendModal(period)"
+                  >
+                    延期
+                  </button>
+                  <button
+                    v-if="period.openAt && period.status === 'NOT_OPENED' && !period.archived"
+                    class="btn btn--ghost btn--sm"
+                    @click="cancelOpenSchedule(period)"
+                  >
+                    取消预约
+                  </button>
+                  <button
+                    v-if="period.status !== 'CLOSED' && !period.archived"
+                    class="btn btn--outline btn--sm"
+                    @click="openPeriodModal(period)"
+                  >
+                    <LIcon name="SquarePen" :size="14" /> 编辑
+                  </button>
+                  <button class="btn btn--ghost btn--sm" @click="viewPeriodAudit(period)">
+                    <LIcon name="History" :size="14" /> 审计
+                  </button>
+                  <button
+                    v-if="!period.archived"
+                    class="btn btn--ghost btn--sm eval__danger"
+                    @click="archiveCurrentPeriod(period)"
+                  >
+                    <LIcon name="Lock" :size="14" /> 归档
+                  </button>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -817,10 +1204,22 @@ onMounted(() => {
               <td>{{ item.id }}</td>
               <td>{{ item.studentId }}</td>
               <td>{{ categoryLabel(item.category) }}</td>
-              <td class="eval__title">{{ item.title }}</td>
+              <td class="eval__title">
+                {{ item.title }}
+                <span
+                  v-if="sameCategoryCount(item) > 1"
+                  class="badge badge--warning"
+                  title="同学生、同周期、同类别下存在多条申报，请逐条比对是否重复"
+                >
+                  同类别 {{ sameCategoryCount(item) }} 条
+                </span>
+              </td>
               <td>
                 <span class="badge" :class="reviewStatusOf(item.status).cls">
                   {{ reviewStatusOf(item.status).label }}
+                </span>
+                <span v-if="item.status === 'DUPLICATE' && item.duplicateOfId" class="text-3 text-xs eval__retained">
+                  保留 #{{ item.duplicateOfId }}
                 </span>
               </td>
               <td class="fw-6">{{ item.approvedScore === null || item.approvedScore === undefined ? '—' : item.approvedScore }}</td>
@@ -1008,6 +1407,90 @@ onMounted(() => {
       </div>
     </section>
 
+    <!-- ================= 5. 水印设置 ================= -->
+    <section v-if="tab === 'watermark'" class="card">
+      <header class="card__header">
+        <h3 class="card__title"><LIcon name="Stamp" :size="17" /> 材料水印</h3>
+        <div class="eval__actions">
+          <button class="btn btn--outline btn--sm" @click="loadWatermark">刷新</button>
+          <button class="btn btn--primary btn--sm" :disabled="watermarkSaving" @click="submitWatermark">
+            <LIcon name="Save" :size="15" /> {{ watermarkSaving ? '保存中…' : '保存样式' }}
+          </button>
+        </div>
+      </header>
+
+      <p class="text-3 text-sm eval__watermark-desc">
+        学生上传图片/PDF 后由服务器自动叠加水印，不需要人工处理；水印内容固定包含姓名、学号、班级、学年学期与秒级提交时间。
+        学生不可关闭或修改，审核、预览、下载一律使用带水印副本。
+      </p>
+
+      <div v-if="watermarkLoading" class="eval__state">加载中…</div>
+      <div v-else class="eval__watermark">
+        <div class="eval__watermark-form">
+          <div class="eval__form-grid">
+            <label class="eval__field">
+              <span class="text-3 text-xs">水印位置</span>
+              <select v-model="watermarkForm.position" class="select">
+                <option v-for="item in WATERMARK_POSITIONS" :key="item.value" :value="item.value">
+                  {{ item.label }}
+                </option>
+              </select>
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">不透明度（5%–60%）</span>
+              <div class="eval__range">
+                <input v-model.number="watermarkForm.opacity" type="range" min="5" max="60" step="1" />
+                <b>{{ watermarkForm.opacity }}%</b>
+              </div>
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">字号（8–72）</span>
+              <input v-model.number="watermarkForm.fontSize" class="input" type="number" min="8" max="72" />
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">平铺角度（-90°–90°）</span>
+              <input v-model.number="watermarkForm.angle" class="input" type="number" min="-90" max="90" />
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">平铺间距（0–400）</span>
+              <input v-model.number="watermarkForm.tileGap" class="input" type="number" min="0" max="400" />
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">水印颜色</span>
+              <input v-model="watermarkForm.color" class="input eval__color" type="color" />
+            </label>
+          </div>
+          <label class="eval__field">
+            <span class="text-3 text-xs">附加说明（可留空，最多 128 字）</span>
+            <input
+              v-model="watermarkForm.extraText"
+              class="input"
+              maxlength="128"
+              placeholder="如：仅供本学年综测审核使用"
+            />
+          </label>
+          <p class="text-3 text-xs">
+            字号与间距以 1000px 短边为基准，服务端会按实际图片尺寸/PDF 页面等比换算；修改只影响之后上传的材料。
+          </p>
+        </div>
+
+        <div class="eval__watermark-preview">
+          <div class="eval__watermark-sample">
+            <div class="eval__watermark-mark" :style="watermarkPreviewStyle">
+              <span>张伟 20260001</span>
+              <span>软件工程2026级1班</span>
+              <span>2026-2027 · 全学年 综测材料</span>
+              <span>提交时间 2026-11-30 09:40:34</span>
+              <span v-if="watermarkForm.extraText">{{ watermarkForm.extraText }}</span>
+            </div>
+          </div>
+          <p class="text-3 text-xs">
+            预览为近似效果，仅用于确认颜色、角度与透明度；实际水印在服务端 Python 水印模块生成并固化。
+          </p>
+        </div>
+      </div>
+    </section>
+
     <!-- ================= 周期弹窗 ================= -->
     <div v-if="periodModal" class="eval__mask" @click.self="periodModal = false">
       <div class="card eval__modal">
@@ -1027,6 +1510,14 @@ onMounted(() => {
               />
             </label>
             <label class="eval__field">
+              <span class="text-3 text-xs">学期口径</span>
+              <select v-model="periodForm.term" class="select">
+                <option value="全学年">全学年</option>
+                <option value="第一学期">第一学期</option>
+                <option value="第二学期">第二学期</option>
+              </select>
+            </label>
+            <label class="eval__field">
               <span class="text-3 text-xs">班级 *</span>
               <input
                 v-model="periodForm.className"
@@ -1036,17 +1527,35 @@ onMounted(() => {
               />
             </label>
             <label class="eval__field">
-              <span class="text-3 text-xs">开放时间 *</span>
-              <input v-model="periodForm.openAt" class="input" type="datetime-local" />
+              <span class="text-3 text-xs">预约开放时间</span>
+              <input
+                v-model="periodForm.openAt"
+                class="input"
+                type="datetime-local"
+                :disabled="editingPeriod?.status === 'OPEN'"
+              />
             </label>
             <label class="eval__field">
               <span class="text-3 text-xs">关闭时间 *</span>
               <input v-model="periodForm.closeAt" class="input" type="datetime-local" />
             </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">临期提醒</span>
+              <select v-model="periodForm.reminderHours" class="select">
+                <option value="">不提醒</option>
+                <option value="2">截止前 2 小时</option>
+                <option value="24">截止前 24 小时</option>
+                <option value="48">截止前 2 天</option>
+                <option value="72">截止前 3 天</option>
+              </select>
+            </label>
           </div>
-          <p v-if="editingPeriodId" class="text-3 text-xs">学年与班级创建后不可修改。</p>
-          <label class="eval__check">
-            <input v-model="periodForm.enabled" type="checkbox" /> 启用申报通道
+          <p v-if="editingPeriodId" class="text-3 text-xs">学年与班级创建后不可修改；开放中的周期只能调整截止时间与提醒。</p>
+          <p class="text-3 text-xs">
+            开放时间留空则仅支持手动开启；预约开启前可修改或取消预约。关闭时间到达后系统自动关闭并进入审核。
+          </p>
+          <label v-if="!editingPeriodId" class="eval__check">
+            <input v-model="periodForm.openNow" type="checkbox" /> 创建后立即开启申报通道
           </label>
           <p class="text-3 text-xs">提交时会把本地时间转换为 ISO 字符串（后端 Instant）发送。</p>
           <div class="eval__modal-actions">
@@ -1054,6 +1563,134 @@ onMounted(() => {
             <button class="btn btn--primary btn--sm" :disabled="periodSubmitting" @click="submitPeriod">
               {{ periodSubmitting ? '保存中…' : '保存' }}
             </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 全校统一创建弹窗 ================= -->
+    <div v-if="schoolWideModal" class="eval__mask" @click.self="schoolWideModal = false">
+      <div class="card eval__modal">
+        <div class="eval__modal-head">
+          <b>全校统一创建申报周期</b>
+          <button class="btn btn--ghost btn--sm" @click="schoolWideModal = false">关闭</button>
+        </div>
+        <div class="eval__modal-body">
+          <p class="text-3 text-xs">为在册学生涉及的每个班级生成同一套时间与提醒设置，后续仍可按班级单独开启、关闭或延期。</p>
+          <label class="eval__field">
+            <span class="text-3 text-xs">学年 *</span>
+            <input v-model="schoolWideForm.academicYear" class="input" placeholder="如 2026-2027" />
+          </label>
+          <label class="eval__field">
+            <span class="text-3 text-xs">学期口径</span>
+            <select v-model="schoolWideForm.term" class="select">
+              <option value="全学年">全学年</option>
+              <option value="第一学期">第一学期</option>
+              <option value="第二学期">第二学期</option>
+            </select>
+          </label>
+          <div class="eval__field">
+            <div class="eval__class-head">
+              <span class="text-3 text-xs">班级 *（已选 {{ schoolWideForm.classNames.length }} / {{ schoolClassOptions.length }}）</span>
+              <button class="btn btn--ghost btn--sm" type="button" :disabled="classesLoading" @click="toggleAllClasses">
+                {{ schoolWideForm.classNames.length === schoolClassOptions.length ? '全不选' : '全选' }}
+              </button>
+            </div>
+            <div v-if="classesLoading" class="eval__state">加载班级中…</div>
+            <div v-else-if="!schoolClassOptions.length" class="text-3 text-xs">暂无学生档案，无法确定班级。</div>
+            <div v-else class="eval__class-list">
+              <label v-for="name in schoolClassOptions" :key="name" class="eval__check">
+                <input v-model="schoolWideForm.classNames" type="checkbox" :value="name" /> {{ name }}
+              </label>
+            </div>
+          </div>
+          <div class="eval__form-grid">
+            <label class="eval__field">
+              <span class="text-3 text-xs">预约开放时间</span>
+              <input v-model="schoolWideForm.openAt" class="input" type="datetime-local" />
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">关闭时间 *</span>
+              <input v-model="schoolWideForm.closeAt" class="input" type="datetime-local" />
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">临期提醒</span>
+              <select v-model="schoolWideForm.reminderHours" class="select">
+                <option value="">不提醒</option>
+                <option value="2">截止前 2 小时</option>
+                <option value="24">截止前 24 小时</option>
+                <option value="48">截止前 2 天</option>
+                <option value="72">截止前 3 天</option>
+              </select>
+            </label>
+          </div>
+          <p class="text-3 text-xs">开放时间留空则各班周期均只能手动开启；创建后可在列表中逐班开启。</p>
+          <div class="eval__modal-actions">
+            <button class="btn btn--outline btn--sm" @click="schoolWideModal = false">取消</button>
+            <button class="btn btn--primary btn--sm" :disabled="schoolWideSubmitting" @click="submitSchoolWide">
+              {{ schoolWideSubmitting ? '创建中…' : '批量创建' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 延期弹窗 ================= -->
+    <div v-if="extendModal" class="eval__mask" @click.self="extendModal = false">
+      <div class="card eval__modal">
+        <div class="eval__modal-head">
+          <b>延长截止时间</b>
+          <button class="btn btn--ghost btn--sm" @click="extendModal = false">关闭</button>
+        </div>
+        <div class="eval__modal-body">
+          <p class="text-3 text-sm">
+            {{ extendPeriodRow?.academicYear }} · {{ extendPeriodRow?.className }}，当前截止
+            {{ formatDateTime(extendPeriodRow?.closeAt) }}
+          </p>
+          <label class="eval__field">
+            <span class="text-3 text-xs">新的关闭时间 *</span>
+            <input v-model="extendForm.closeAt" class="input" type="datetime-local" />
+          </label>
+          <p class="text-3 text-xs">延期会记录操作人、操作时间与前后截止时间，学生端即时生效。</p>
+          <div class="eval__modal-actions">
+            <button class="btn btn--outline btn--sm" @click="extendModal = false">取消</button>
+            <button class="btn btn--primary btn--sm" :disabled="extendSubmitting" @click="submitExtend">
+              {{ extendSubmitting ? '保存中…' : '确认延期' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 周期审计弹窗 ================= -->
+    <div v-if="periodAuditModal" class="eval__mask" @click.self="periodAuditModal = false">
+      <div class="card eval__modal eval__modal--wide">
+        <div class="eval__modal-head">
+          <b>申报周期审计 · {{ periodAuditTarget?.academicYear }} · {{ periodAuditTarget?.className }}</b>
+          <button class="btn btn--ghost btn--sm" @click="periodAuditModal = false">关闭</button>
+        </div>
+        <div class="eval__modal-body">
+          <div v-if="periodAuditLoading" class="eval__state">加载中…</div>
+          <EmptyState
+            v-else-if="!periodAuditRows.length"
+            icon="History"
+            title="暂无审计记录"
+            hint="手动开启、关闭、延期等操作会自动记录。"
+          />
+          <div v-else class="eval__table-wrap">
+            <table class="table">
+              <thead>
+                <tr><th>时间</th><th>操作人</th><th>动作</th><th>前后状态</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in periodAuditRows" :key="row.id">
+                  <td class="text-xs text-3">{{ formatDateTime(row.createdAt) }}</td>
+                  <td>{{ row.actorName || row.actorAccount || '系统任务' }}</td>
+                  <td><span class="badge badge--info">{{ PERIOD_ACTION_LABELS[row.action] || row.action }}</span></td>
+                  <td class="text-xs text-3">{{ row.detail || '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </div>
@@ -1111,23 +1748,105 @@ onMounted(() => {
           <button class="btn btn--ghost btn--sm" @click="closeReview">关闭</button>
         </div>
         <div class="eval__modal-body">
-          <p class="text-3 text-xs">
-            {{ categoryLabel(reviewModal.item.category) }} · {{ reviewModal.item.title }}
-          </p>
+          <div class="eval__review-summary">
+            <p class="text-3 text-xs">
+              {{ categoryLabel(reviewModal.item.category) }} · {{ reviewModal.item.title }} ·
+              {{ reviewStatusOf(reviewModal.item.status).label }} · 更新于
+              {{ formatDateTime(reviewModal.item.updatedAt) }}
+            </p>
+            <p v-if="reviewModal.item.description" class="text-sm eval__review-desc">
+              {{ reviewModal.item.description }}
+            </p>
+          </div>
+
+          <div v-if="sameCategoryCount(reviewModal.item) > 1" class="eval__duplicate-tip">
+            <LIcon name="TriangleAlert" :size="15" />
+            <span>
+              同学生、同类别下还有 {{ sameCategoryCount(reviewModal.item) - 1 }}
+              条申报，请先比对申报内容、证明材料与获奖信息；认定重复时标记“重复申报，不予计分”，并选择应保留的条目。
+            </span>
+          </div>
+
+          <div class="eval__review-materials">
+            <b class="text-xs">证明材料（点击预览带水印副本）</b>
+            <div v-if="reviewMaterialsLoading" class="text-3 text-xs">加载中…</div>
+            <p v-else-if="!reviewMaterials.length" class="text-3 text-xs">暂无证明材料</p>
+            <ul v-else>
+              <li v-for="material in reviewMaterials" :key="material.id">
+                <button
+                  type="button"
+                  class="eval__material-link"
+                  :disabled="material.status && material.status !== 'READY'"
+                  :title="material.failureReason || materialStatusLabel(material)"
+                  @click="openMaterialPreview(material)"
+                >
+                  <LIcon name="Paperclip" :size="13" />
+                  {{ material.filename || `材料 #${material.id}` }}
+                </button>
+                <span
+                  class="badge"
+                  :class="
+                    material.status === 'READY'
+                      ? 'badge--success'
+                      : material.status === 'FAILED'
+                        ? 'badge--danger'
+                        : 'badge--warning'
+                  "
+                >
+                  {{ materialStatusLabel(material) }}
+                </span>
+                <span
+                  v-if="material.duplicateSubmissionId"
+                  class="badge badge--warning"
+                  :title="`与申报 #${material.duplicateSubmissionId} 的材料 #${material.duplicateMaterialId} 图像相似`"
+                >
+                  跨申报相似 {{ ((material.duplicateSimilarity || 0) * 100).toFixed(0) }}% · 申报 #{{
+                    material.duplicateSubmissionId
+                  }}
+                </span>
+                <span v-if="material.failureReason" class="text-3 text-xs">{{ material.failureReason }}</span>
+              </li>
+            </ul>
+          </div>
+
           <label v-if="reviewModal.kind === 'APPROVED'" class="eval__field">
             <span class="text-3 text-xs">审核分数 *（可正负，最多 8 位整数 + 4 位小数）</span>
             <input v-model="reviewForm.score" class="input" inputmode="decimal" placeholder="如 1.5 / -0.25" />
           </label>
-          <label v-else class="eval__field">
-            <span class="text-3 text-xs">理由 *</span>
-            <textarea
-              v-model="reviewForm.reason"
-              class="input eval__textarea"
-              rows="3"
-              maxlength="1000"
-              :placeholder="reviewModal.kind === 'DUPLICATE' ? '请说明重复指向的申报 / 材料' : '请填写驳回理由'"
-            ></textarea>
-          </label>
+          <template v-else>
+            <label class="eval__field">
+              <span class="text-3 text-xs">
+                {{
+                  reviewModal.kind === 'DUPLICATE'
+                    ? '判定依据 *（保存后统一标注“重复申报，不予计分”）'
+                    : '理由 *'
+                }}
+              </span>
+              <textarea
+                v-model="reviewForm.reason"
+                class="input eval__textarea"
+                rows="3"
+                maxlength="1000"
+                :placeholder="
+                  reviewModal.kind === 'DUPLICATE'
+                    ? '请说明与哪一条申报重复、比对依据（同一活动 / 同一证书 / 同一获奖等）'
+                    : '请填写驳回理由'
+                "
+              ></textarea>
+            </label>
+            <label v-if="reviewModal.kind === 'DUPLICATE'" class="eval__field">
+              <span class="text-3 text-xs">保留申报（可选，建议选择应计分的那一条）</span>
+              <select v-model="reviewForm.duplicateOfId" class="select">
+                <option value="">不指定</option>
+                <option v-for="row in duplicateSiblings" :key="row.id" :value="row.id">
+                  #{{ row.id }} {{ row.title }}（{{ reviewStatusOf(row.status).label }}）
+                </option>
+              </select>
+              <span class="text-3 text-xs">
+                本条记为“重复申报，不予计分”，保留条目不自动通过，仍需按正常流程审核。
+              </span>
+            </label>
+          </template>
           <div class="eval__modal-actions">
             <button class="btn btn--outline btn--sm" @click="closeReview">取消</button>
             <button class="btn btn--primary btn--sm" :disabled="reviewSubmitting" @click="submitReview">
@@ -1173,10 +1892,11 @@ onMounted(() => {
           <p v-else-if="!auditItems.length" class="text-3 text-sm">暂无审计记录</p>
           <ul v-else class="eval__timeline">
             <li v-for="log in auditItems" :key="log.id" class="eval__timeline-item">
-              <span class="badge badge--primary">{{ log.action }}</span>
+              <span class="badge badge--primary">{{ AUDIT_ACTION_LABELS[log.action] || log.action }}</span>
               <p class="text-sm">{{ log.detail || '—' }}</p>
               <p class="text-3 text-xs">
-                {{ formatDateTime(log.createdAt) }} · 操作人 #{{ log.actorUserId ?? '—' }}
+                {{ formatDateTime(log.createdAt) }} · 操作人
+                {{ log.actorName || (log.actorUserId ? `#${log.actorUserId}` : '—') }}
               </p>
             </li>
           </ul>
@@ -1299,6 +2019,25 @@ onMounted(() => {
   gap: 6px;
   font-size: 13px;
   color: var(--text-2);
+}
+
+.eval__class-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.eval__class-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  max-height: 180px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
 }
 
 .eval__stack {
@@ -1478,6 +2217,150 @@ onMounted(() => {
   margin-bottom: 4px;
 }
 
+/* ---------------- 水印设置 ---------------- */
+.eval__watermark-desc {
+  margin: 0 0 14px;
+}
+
+.eval__watermark {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(220px, 0.85fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.eval__watermark-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.eval__range {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.eval__range input {
+  flex: 1;
+}
+
+.eval__range b {
+  min-width: 44px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.eval__color {
+  height: 38px;
+  padding: 4px;
+}
+
+.eval__watermark-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.eval__watermark-sample {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 220px;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.eval__watermark-mark {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.eval__retained {
+  display: block;
+  margin-top: 2px;
+}
+
+.eval__review-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.eval__review-desc {
+  max-height: 90px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
+
+.eval__duplicate-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.eval__review-materials {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.eval__review-materials ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.eval__review-materials li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.eval__material-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.eval__material-link:disabled {
+  color: var(--text-3);
+  cursor: not-allowed;
+}
+
 @media (max-width: 720px) {
   .eval__head {
     flex-direction: column;
@@ -1490,6 +2373,10 @@ onMounted(() => {
 
   .eval__calc-form,
   .eval__form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .eval__watermark {
     grid-template-columns: 1fr;
   }
 }

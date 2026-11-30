@@ -53,11 +53,12 @@ const STATUS_META = {
 const periodLabel = (p) => `${p.academicYear} · ${p.className}`
 const periodState = (p) => {
   if (p.archived) return { label: '已归档', cls: 'badge--info' }
-  if (!p.enabled) return { label: '已关闭', cls: 'badge--warning' }
-  const now = Date.now()
-  if (p.openAt && now < new Date(p.openAt).getTime()) return { label: '未开放', cls: 'badge--warning' }
-  if (p.closeAt && now >= new Date(p.closeAt).getTime()) return { label: '已截止', cls: 'badge--warning' }
-  return { label: '申报中', cls: 'badge--success' }
+  if (p.status === 'OPEN') {
+    if (p.closeAt && Date.now() >= new Date(p.closeAt).getTime()) return { label: '已截止', cls: 'badge--warning' }
+    return { label: '申报中', cls: 'badge--success' }
+  }
+  if (p.status === 'NOT_OPENED') return { label: '未开启', cls: 'badge--warning' }
+  return { label: '已关闭', cls: 'badge--info' }
 }
 const fmt = (v) => (v == null ? '—' : new Date(v).toLocaleString('zh-CN'))
 const percent = computed(() => {
@@ -148,6 +149,13 @@ onMounted(loadPeriods)
         <span v-if="currentPeriod" class="badge" :class="periodState(currentPeriod).cls">
           {{ periodState(currentPeriod).label }}
         </span>
+        <button
+          v-if="currentPeriod && !currentPeriod.archived && ['OPEN', 'NOT_OPENED'].includes(currentPeriod.status)"
+          class="btn btn--outline btn--sm"
+          @click="router.push('/evaluation/apply')"
+        >
+          {{ currentPeriod.status === 'OPEN' ? '去申报' : '申报预告' }}
+        </button>
         <select v-model="periodId" class="select notice__select">
           <option v-for="p in periods" :key="p.id" :value="p.id">{{ periodLabel(p) }}</option>
         </select>

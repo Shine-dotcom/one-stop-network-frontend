@@ -99,6 +99,12 @@ const routes = [
         meta: { title: '综测成绩通知', icon: 'Trophy' }
       },
       {
+        path: 'evaluation/apply',
+        name: 'evaluation-apply',
+        component: () => import('@/views/comprehensive/EvaluationApplyView.vue'),
+        meta: { title: '综测申报', icon: 'Send', requiresAuth: true }
+      },
+      {
         path: 'survey',
         name: 'survey',
         component: () => import('@/views/survey/SurveyListView.vue'),

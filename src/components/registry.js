@@ -79,5 +79,10 @@ export {
   Paperclip,
   Trash2,
   FileDown,
-  Maximize2
+  Maximize2,
+  Play,
+  Square,
+  History,
+  Stamp,
+  Save
 } from 'lucide-vue-next'
