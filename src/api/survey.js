@@ -25,11 +25,31 @@ export const publishSurvey = (id) => http.post(`/surveys/${id}/publish`)
 /** 删除问卷（答卷与附件同步清除） */
 export const deleteSurvey = (id) => http.delete(`/surveys/${id}`)
 
-/** 提交答卷 */
+/** 延长截止时间（已自动关闭的问卷会重新开启；操作记审计日志） */
+export const extendSurveyDeadline = (id, deadline, reason) =>
+  http.put(`/surveys/${id}/deadline`, { deadline, reason })
+
+/** 提前关闭问卷（立即停止接收答卷；操作记审计日志） */
+export const closeSurvey = (id, reason) => http.post(`/surveys/${id}/close`, { reason })
+
+/** 填报资格与当前答卷状态：学号由登录态带出，页面据此决定能否填写、是否已提交 */
+export const fillInfo = (id) => http.get(`/surveys/${id}/responses/fill-info`)
+
+/** 保存草稿（可反复覆盖，不校验必填），返回答卷 id */
+export const saveDraftResponse = (id, data) => http.put(`/surveys/${id}/responses/draft`, data)
+
+/** 提交答卷（学号由服务端从登录态解析，前端不再传入） */
 export const submitResponse = (id, data) => http.post(`/surveys/${id}/responses`, data)
 
-/** 我的答卷；未提交时返回空字符串（204） */
+/** 我的答卷；未填过时返回空字符串（204） */
 export const myResponse = (id) => http.get(`/surveys/${id}/responses/my`)
+
+/** 管理员 / 创建者撤回答卷（撤回后学生可重新填写） */
+export const withdrawResponse = (id, responseId, reason) =>
+  http.post(`/surveys/${id}/responses/${responseId}/withdraw`, { reason })
+
+/** 答卷操作日志（保存草稿 / 提交 / 撤回） */
+export const responseLogs = (id) => http.get(`/surveys/${id}/responses/logs`)
 
 /** 全部答卷（创建者 / 管理员） */
 export const listResponses = (id) => http.get(`/surveys/${id}/responses`)
@@ -53,3 +73,32 @@ export const deleteSurveyFile = (id) => http.delete(`/surveys/files/${id}`)
 
 /** 附件预览 / 下载地址（需要登录态，由浏览器携带 Cookie） */
 export const surveyFileUrl = (id) => `/api/surveys/files/${id}/content`
+
+/* ---------------- 统计图表（5.x 结果可视化与权限） ---------------- */
+
+/** 报表数据：按题聚合选项人数 / 均分 / 分值分布 / 填空原文（仅创建者与管理员） */
+export const getSurveyReport = (id) => http.get(`/surveys/${id}/report`)
+
+/**
+ * 图表图片地址：预览不加水印、不记下载审计。
+ * type 取 PIE / BAR / HISTOGRAM；rotate（饼图起始角度）、barWidth（柱宽%）、binSize（直方图组距）。
+ */
+export const surveyReportImageUrl = (id, params = {}) => {
+  const query = new URLSearchParams({ watermark: 'false', download: 'false', ...params })
+  return `/api/surveys/${id}/report/image?${query.toString()}`
+}
+
+/** 下载单张图表 PNG（服务端渲染，带问卷名称与生成时间水印） */
+export const downloadSurveyReportImage = (id, params = {}) =>
+  http.get(`/surveys/${id}/report/image`, {
+    params: { ...params, watermark: true, download: true },
+    responseType: 'blob',
+    timeout: 60000
+  })
+
+/** 打包下载：全部图表 PNG + 统计汇总表 CSV + 说明 */
+export const downloadSurveyReportPackage = (id) =>
+  http.get(`/surveys/${id}/report/package`, {
+    responseType: 'blob',
+    timeout: 120000
+  })
