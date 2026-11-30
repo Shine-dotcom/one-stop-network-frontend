@@ -47,6 +47,25 @@ onMounted(async () => {
       </div>
       <p v-if="news.summary" class="detail__summary">{{ news.summary }}</p>
       <div class="detail__content" v-html="news.content"></div>
+
+      <div v-if="news.attachments && news.attachments.length" class="detail__attachments">
+        <p class="detail__attach-title">
+          <LIcon name="Paperclip" :size="15" /> 附件（{{ news.attachments.length }}）
+        </p>
+        <a
+          v-for="file in news.attachments"
+          :key="file.id"
+          class="detail__attach"
+          :href="file.downloadUrl"
+          target="_blank"
+          rel="noopener"
+        >
+          <LIcon name="Download" :size="15" />
+          <span class="detail__attach-name">{{ file.name }}</span>
+          <span class="text-3 text-xs">{{ file.sizeText }}</span>
+        </a>
+      </div>
+
       <p v-if="news.editable" class="detail__hint text-3 text-xs">
         该新闻仍在草稿状态，可前往「我的新闻」继续编辑。
       </p>
@@ -103,6 +122,61 @@ onMounted(async () => {
 }
 .detail__content :deep(p) {
   margin-bottom: 14px;
+}
+.detail__content :deep(div) {
+  margin-bottom: 8px;
+}
+.detail__content :deep(img) {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+.detail__content :deep(table) {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 14px;
+}
+.detail__content :deep(table td),
+.detail__content :deep(table th) {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+}
+.detail__attachments {
+  margin-top: 26px;
+  padding-top: 16px;
+  border-top: 1px dashed var(--border);
+}
+.detail__attach-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  margin-bottom: 10px;
+}
+.detail__attach {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--panel-soft);
+  font-size: 13px;
+  color: var(--text-1);
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+.detail__attach:hover {
+  border-color: var(--primary-soft-2);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.detail__attach-name {
+  flex: 1;
+  min-width: 0;
+  word-break: break-all;
 }
 .detail__hint {
   margin-top: 24px;

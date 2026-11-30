@@ -50,3 +50,14 @@ export const deleteNews = (id, reason) => http.delete(`/news/${id}`, { params: {
 
 /** 删除日志 */
 export const deleteLogs = () => http.get('/news/admin/delete-logs')
+
+/** 上传新闻图片（kind=IMAGE）或附件（kind=ATTACHMENT） */
+export const uploadNewsFile = (file, kind = 'ATTACHMENT') => {
+  const data = new FormData()
+  data.append('file', file)
+  data.append('kind', kind)
+  return http.post('/news/files', data, { timeout: 120000 })
+}
+
+/** 某条新闻的附件列表 */
+export const listNewsFiles = (newsId) => http.get(`/news/files/by-news/${newsId}`)

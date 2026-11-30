@@ -7,9 +7,15 @@ import {
   listMine,
   submitNews,
   updateNews,
+  uploadNewsFile,
   withdrawNews
 } from '@/api/news'
 import LIcon from '@/components/LIcon.vue'
+import NewsEditor from '@/components/news/NewsEditor.vue'
+
+const MAX_FILE_BYTES = 15 * 1024 * 1024
+/** WPS 三件套：格式互不兼容且无法在线预览，禁止作为附件上传 */
+const WPS_EXTENSIONS = ['wps', 'wpt', 'et', 'ett', 'dps', 'dpt']
 
 const tabs = [
   { key: '', label: '全部' },
@@ -32,14 +38,98 @@ const error = ref('')
 
 const showForm = ref(false)
 const editingId = ref(null)
+const editorRef = ref(null)
+const attachInput = ref(null)
+const coverInput = ref(null)
+const uploadingAttach = ref(false)
+const uploadingCover = ref(false)
 const form = reactive({
   title: '',
   summary: '',
   content: '',
   coverImageUrl: '',
   imageUrls: '',
-  columnId: null
+  columnId: null,
+  attachments: []
 })
+
+const humanSize = (bytes) => {
+  if (!bytes && bytes !== 0) return '—'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+const extOf = (name) => {
+  const idx = (name || '').lastIndexOf('.')
+  return idx < 0 ? '' : name.slice(idx + 1).toLowerCase()
+}
+
+const validateUpload = (file, { imageOnly = false } = {}) => {
+  if (!file) return '未选择文件'
+  if (file.size > MAX_FILE_BYTES) return `「${file.name}」超过 15MB，无法上传`
+  if (imageOnly) {
+    if (!file.type.startsWith('image/')) return `「${file.name}」不是图片文件`
+    return ''
+  }
+  if (WPS_EXTENSIONS.includes(extOf(file.name))) {
+    return `「${file.name}」属于 WPS 三件套格式，请另存为 Office 格式或 PDF 后再上传`
+  }
+  return ''
+}
+
+const uploadAttachment = async (event) => {
+  const files = Array.from(event.target.files || [])
+  if (!files.length) return
+  error.value = ''
+  uploadingAttach.value = true
+  try {
+    for (const file of files) {
+      const invalid = validateUpload(file)
+      if (invalid) {
+        error.value = invalid
+        continue
+      }
+      const uploaded = await uploadNewsFile(file, 'ATTACHMENT')
+      form.attachments.push(uploaded)
+    }
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    uploadingAttach.value = false
+    if (attachInput.value) attachInput.value.value = ''
+  }
+}
+
+const removeAttachment = (file) => {
+  form.attachments = form.attachments.filter((item) => item.id !== file.id)
+}
+
+const uploadCover = async (event) => {
+  const file = event.target.files && event.target.files[0]
+  if (!file) return
+  const invalid = validateUpload(file, { imageOnly: true })
+  if (invalid) {
+    error.value = invalid
+    if (coverInput.value) coverInput.value.value = ''
+    return
+  }
+  error.value = ''
+  uploadingCover.value = true
+  try {
+    const uploaded = await uploadNewsFile(file, 'IMAGE')
+    form.coverImageUrl = uploaded.url
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    uploadingCover.value = false
+    if (coverInput.value) coverInput.value.value = ''
+  }
+}
+
+const onEditorError = (message) => {
+  error.value = message
+}
 
 const loadColumns = async () => {
   columns.value = await listColumns()
@@ -76,6 +166,7 @@ const resetForm = () => {
   form.coverImageUrl = ''
   form.imageUrls = ''
   form.columnId = columns.value[0]?.id ?? null
+  form.attachments = []
 }
 
 const openCreate = () => {
@@ -91,6 +182,7 @@ const openEdit = (item) => {
   form.coverImageUrl = item.coverImageUrl || ''
   form.imageUrls = (item.imageUrls || '').replace(/^\[|\]$/g, '').replace(/"/g, '').replace(/,/g, '\n')
   form.columnId = item.columnId
+  form.attachments = (item.attachments || []).filter((f) => f.kind === 'ATTACHMENT')
   showForm.value = true
 }
 
@@ -100,13 +192,15 @@ const save = async () => {
     return
   }
   error.value = ''
+  const content = editorRef.value?.getHTML() ?? form.content
   const payload = {
     title: form.title.trim(),
     summary: form.summary,
-    content: form.content,
+    content,
     coverImageUrl: form.coverImageUrl,
     imageUrls: form.imageUrls,
-    columnId: form.columnId
+    columnId: form.columnId,
+    fileIds: form.attachments.map((file) => file.id)
   }
   try {
     if (editingId.value) await updateNews(editingId.value, payload)
@@ -197,13 +291,55 @@ onMounted(async () => {
           <input v-model="form.summary" class="input" placeholder="列表页展示的摘要" />
         </label>
         <label class="mynews__field mynews__field--wide">
-          <span>正文</span>
-          <textarea v-model="form.content" class="input mynews__textarea" rows="8" placeholder="支持 HTML 或纯文本" />
+          <span>正文（Word 式排版，支持图片 / 表格 / 分页符）</span>
+          <NewsEditor
+            ref="editorRef"
+            v-model="form.content"
+            :height="560"
+            @error="onEditorError"
+          />
         </label>
-        <label class="mynews__field">
-          <span>封面图 URL</span>
-          <input v-model="form.coverImageUrl" class="input" placeholder="https://…" />
-        </label>
+        <div class="mynews__field mynews__field--wide">
+          <span>封面图（可填 URL，或上传图片，单张不超过 15MB）</span>
+          <div class="mynews__cover">
+            <input v-model="form.coverImageUrl" class="input" placeholder="https://… 或上传后自动填入" />
+            <button
+              class="btn btn--outline btn--sm"
+              type="button"
+              :disabled="uploadingCover"
+              @click="coverInput && coverInput.click()"
+            >
+              <LIcon name="Upload" :size="14" /> {{ uploadingCover ? '上传中…' : '上传封面' }}
+            </button>
+            <img v-if="form.coverImageUrl" :src="form.coverImageUrl" class="mynews__cover-preview" alt="封面预览" />
+            <input ref="coverInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" class="mynews__file" @change="uploadCover" />
+          </div>
+        </div>
+        <div class="mynews__field mynews__field--wide">
+          <span>附件（支持 doc/docx/xls/xlsx/ppt/pptx/pdf/zip/txt 等；不支持 WPS 三件套；单个文件不超过 15MB）</span>
+          <div class="mynews__attach">
+            <ul v-if="form.attachments.length" class="mynews__attach-list">
+              <li v-for="file in form.attachments" :key="file.id">
+                <LIcon name="Paperclip" :size="14" />
+                <b>{{ file.name }}</b>
+                <span class="text-3 text-xs">{{ file.sizeText || humanSize(file.size) }}</span>
+                <button type="button" class="mynews__attach-remove" title="移除" @click="removeAttachment(file)">
+                  <LIcon name="X" :size="14" />
+                </button>
+              </li>
+            </ul>
+            <p v-else class="text-3 text-xs">暂未上传附件</p>
+            <button
+              class="btn btn--outline btn--sm"
+              type="button"
+              :disabled="uploadingAttach"
+              @click="attachInput && attachInput.click()"
+            >
+              <LIcon name="Plus" :size="14" /> {{ uploadingAttach ? '上传中…' : '添加附件' }}
+            </button>
+            <input ref="attachInput" type="file" multiple class="mynews__file" @change="uploadAttachment" />
+          </div>
+        </div>
         <label class="mynews__field">
           <span>配图 URL（每行一个）</span>
           <textarea v-model="form.imageUrls" class="input mynews__textarea" rows="3" />
@@ -334,6 +470,74 @@ onMounted(async () => {
   padding: 10px 12px;
   resize: vertical;
   line-height: 1.6;
+}
+.mynews__cover {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.mynews__cover .input {
+  flex: 1;
+  min-width: 220px;
+}
+.mynews__cover-preview {
+  width: 72px;
+  height: 48px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.mynews__attach {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: var(--panel-soft);
+}
+.mynews__attach-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.mynews__attach-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  font-size: 13px;
+  color: var(--text-1);
+}
+.mynews__attach-list b {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  word-break: break-all;
+}
+.mynews__attach-remove {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.mynews__attach-remove:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.mynews__file {
+  display: none;
 }
 .mynews__form-actions {
   display: flex;
