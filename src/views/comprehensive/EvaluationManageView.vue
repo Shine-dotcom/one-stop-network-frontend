@@ -4,7 +4,8 @@
  * 四个分区：申报周期 / 师生档案 / 申报审核 / 计算任务。
  * 所有数据来自 @/api/evaluation 真实接口，无 mock。
  */
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import LIcon from '@/components/LIcon.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import GradeImportPanel from './GradeImportPanel.vue'
@@ -188,6 +189,28 @@ const tabs = [
   { key: 'watermark', label: '水印设置', icon: 'Stamp' },
   { key: 'audit', label: '审计日志', icon: 'History' }
 ]
+
+/* ---------------- 分区深链：/evaluation/manage?tab=submissions ---------------- */
+const route = useRoute()
+const router = useRouter()
+const TAB_KEYS = new Set(tabs.map((item) => item.key))
+const DEFAULT_TAB = 'grades'
+
+const tabFromQuery = () => {
+  const raw = route.query.tab
+  const key = Array.isArray(raw) ? raw[0] : raw
+  return TAB_KEYS.has(key) ? key : ''
+}
+
+/** 把当前分区写回地址栏，刷新 / 分享后仍停在同一个分区。 */
+const syncTabQuery = (key) => {
+  const nextQuery = { ...route.query }
+  if (key === DEFAULT_TAB) delete nextQuery.tab
+  else nextQuery.tab = key
+  const current = Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab
+  if ((current || '') === (nextQuery.tab || '')) return
+  router.replace({ query: nextQuery })
+}
 
 /* ========================================================
    一、申报周期
@@ -1436,6 +1459,9 @@ const auditChangeFields = (changes) => {
   }
 }
 
+/** 角色串很长，插入零宽空格让折行只发生在逗号处，而不是把单词劈开。 */
+const auditRoleText = (role) => (role ? String(role).split(',').join(',\u200b') : '')
+
 const prettyAuditSnapshot = (value) => {
   if (!value) return '—'
   try {
@@ -1593,8 +1619,7 @@ const withdrawReview = async (item) => {
 /* ========================================================
    生命周期
    ======================================================== */
-const switchTab = (key) => {
-  tab.value = key
+const loadTab = (key) => {
   if (key === 'grades') return
   if (key === 'roster') return
   if (key === 'periods') loadPeriods()
@@ -1606,6 +1631,12 @@ const switchTab = (key) => {
     initCalc()
     loadNotifications()
   }
+}
+
+const switchTab = (key) => {
+  tab.value = key
+  syncTabQuery(key)
+  loadTab(key)
 }
 
 const refreshCurrent = () => {
@@ -1624,6 +1655,7 @@ const refreshCurrent = () => {
 /** 成绩确认后，带着学年/班级/学期直接进入建周期弹窗。 */
 const onCreatePeriodFromGrade = (payload) => {
   tab.value = 'periods'
+  syncTabQuery('periods')
   openPeriodModal()
   periodForm.academicYear = payload?.academicYear || ''
   periodForm.className = payload?.className || ''
@@ -1640,11 +1672,27 @@ const loadRejectionReasons = async () => {
 }
 
 onMounted(() => {
+  const initial = tabFromQuery()
+  if (initial) tab.value = initial
   loadPeriods()
   loadStudents()
   loadNotifications()
   loadRejectionReasons()
+  if (tab.value === 'submissions') openSubmissionsTab()
+  else if (tab.value === 'watermark') loadWatermark()
+  else if (tab.value === 'audit') openAudit()
+  else if (tab.value === 'calc') initCalc()
 })
+
+/** 管理空间等工作台深链跳进来时，跟随 ?tab= 切换分区。 */
+watch(
+  () => route.query.tab,
+  () => {
+    if (route.name !== 'evaluation-manage') return
+    const key = tabFromQuery() || DEFAULT_TAB
+    if (key !== tab.value) switchTab(key)
+  }
+)
 </script>
 
 <template>
@@ -2489,7 +2537,7 @@ onMounted(() => {
             <EmptyState icon="History" title="暂无审计日志" hint="调整筛选条件，或等待审核、删除、修改操作产生日志。" />
           </div>
           <div v-else class="eval__table-wrap">
-            <table class="table">
+            <table class="table eval__audit-table">
               <thead>
                 <tr>
                   <th>日志ID</th>
@@ -2519,7 +2567,7 @@ onMounted(() => {
                   <td class="text-xs">
                     {{ row.actorName || row.actorAccount || '—' }}
                     <span v-if="row.actorAccount" class="text-3"><br />{{ row.actorAccount }}</span>
-                    <span v-if="row.actorRole" class="text-3"><br />{{ row.actorRole }}</span>
+                    <span v-if="row.actorRole" class="text-3"><br />{{ auditRoleText(row.actorRole) }}</span>
                   </td>
                   <td class="text-3 text-xs eval__audit-changes">{{ auditChangeFields(row.changes) }}</td>
                   <td class="text-3 text-xs eval__audit-reason">
@@ -4089,6 +4137,33 @@ onMounted(() => {
 
 .eval__audit-reason {
   max-width: 260px;
+}
+
+/* 审计日志列多：固定列宽，避免某一列把整张表撑宽、其它列被挤成竖排 */
+.eval__audit-table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.eval__audit-table th:nth-child(1) { width: 62px; }
+.eval__audit-table th:nth-child(2) { width: 96px; }
+.eval__audit-table th:nth-child(3) { width: 108px; }
+.eval__audit-table th:nth-child(4) { width: 88px; }
+.eval__audit-table th:nth-child(5) { width: 176px; }
+.eval__audit-table th:nth-child(6) { width: 84px; }
+/* 7 原因 / 备注：吃掉剩余宽度 */
+.eval__audit-table th:nth-child(8) { width: 132px; }
+.eval__audit-table th:nth-child(9) { width: 68px; }
+
+.eval__audit-table .eval__audit-reason,
+.eval__audit-table .eval__audit-changes {
+  max-width: none;
+}
+
+/* 角色串只在逗号处折行，不要从单词中间断开 */
+.eval__audit-table td:nth-child(5) {
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 @media (max-width: 720px) {
