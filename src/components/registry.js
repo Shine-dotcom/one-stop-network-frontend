@@ -20,6 +20,14 @@ export {
   PanelLeft,
   LogOut,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  GripVertical,
+  ArrowUp,
+  ArrowDown,
+  Star,
+  Copy,
+  Check,
   ArrowUpRight,
   Plus,
   Eye,
@@ -45,6 +53,7 @@ export {
   CircleDashed,
   Send,
   Lock,
+  Unlock,
   MessageSquare,
   FolderOpen,
   Layers,
@@ -89,5 +98,10 @@ export {
   ScanLine,
   School,
   CircleAlert,
-  TriangleAlert
+  TriangleAlert,
+  Asterisk,
+  ListChecks,
+  Info,
+  Crosshair
 } from 'lucide-vue-next'
+
