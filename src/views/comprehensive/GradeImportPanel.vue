@@ -9,6 +9,7 @@ import {
   gradeTemplateUrl,
   listGradeImports,
   listPeriodClasses,
+  previewGradeImport,
   uploadGradeImport
 } from '@/api/evaluation'
 
@@ -34,11 +35,13 @@ const form = reactive({ academicYear: defaultAcademicYear(), className: '', term
 const classes = ref([])
 const imports = ref([])
 const detail = ref(null)
+const preview = ref(null)
 const selectedFile = ref(null)
 const fileInput = ref(null)
 const precheck = ref(null)
 const loading = ref(false)
 const uploading = ref(false)
+const previewing = ref(false)
 const confirming = ref(false)
 const deleting = ref(false)
 const error = ref('')
@@ -100,6 +103,7 @@ async function loadPrecheck() {
 
 async function onFilterChange() {
   detail.value = null
+  preview.value = null
   selectedFile.value = null
   if (fileInput.value) fileInput.value.value = ''
   await Promise.all([loadImports(), loadPrecheck()])
@@ -125,6 +129,24 @@ function onFileChange(event) {
   }
   error.value = ''
   selectedFile.value = file
+  preview.value = null
+}
+
+async function previewConvert() {
+  if (!selectedFile.value || previewing.value) return
+  previewing.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const params = {}
+    if (form.className) params.className = form.className
+    preview.value = await previewGradeImport(selectedFile.value, params)
+    notice.value = '换算完成（未生成成绩批次，可核对后再上传解析）'
+  } catch (e) {
+    error.value = e.message || '成绩换算失败'
+  } finally {
+    previewing.value = false
+  }
 }
 
 async function upload() {
@@ -143,6 +165,7 @@ async function upload() {
       term: form.term
     })
     notice.value = '成绩已解析，请核对明细后确认导入'
+    preview.value = null
     selectedFile.value = null
     if (fileInput.value) fileInput.value.value = ''
     await Promise.all([loadImports(), loadPrecheck()])
@@ -268,6 +291,9 @@ function createPeriod() {
         </label>
         <div class="grade__form-actions">
           <span v-if="selectedFile" class="text-3 text-xs">{{ selectedFile.name }} · {{ fileSize(selectedFile.size) }}</span>
+          <button class="btn btn--outline btn--sm" :disabled="!selectedFile || previewing" @click="previewConvert">
+            {{ previewing ? '换算中…' : '仅换算预览' }}
+          </button>
           <button class="btn btn--primary btn--sm" :disabled="uploading" @click="upload">
             {{ uploading ? '解析中…' : '上传并解析' }}
           </button>
@@ -288,6 +314,50 @@ function createPeriod() {
         <LIcon name="TriangleAlert" :size="14" />
         该学年班级还没有确认过的成绩批次；建议先导入并确认，再创建申报周期。
       </p>
+    </section>
+
+    <section v-if="preview" class="card">
+      <header class="card__header">
+        <h3 class="card__title"><LIcon name="FileText" :size="17" /> 综测换算预览（未落库）</h3>
+        <span class="text-3 text-xs">仅试算，不生成成绩批次</span>
+      </header>
+      <div class="card__body">
+        <div class="grade__metrics">
+          <div><b>{{ preview.totalRows }}</b><span>成绩条目</span></div>
+          <div><b>{{ preview.validRows }}</b><span>有效条目</span></div>
+          <div><b class="grade__danger">{{ preview.errorRows }}</b><span>错误条目</span></div>
+          <div><b>{{ preview.studentCount }}</b><span>学生数</span></div>
+        </div>
+        <div class="grade__table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>学号</th>
+                <th>姓名</th>
+                <th>课程数</th>
+                <th>总学分</th>
+                <th>加权平均分</th>
+                <th>平均学分绩点</th>
+                <th>智育考试课程分</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in preview.students" :key="row.studentNumber">
+                <td class="fw-6">{{ row.studentNumber }}</td>
+                <td>{{ row.studentName || '—' }}</td>
+                <td>{{ row.courseCount }}</td>
+                <td>{{ row.totalCredits }}</td>
+                <td>{{ row.weightedAverage }}</td>
+                <td>{{ row.weightedGpa }}</td>
+                <td>{{ row.academicScore }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-if="preview.errors.length" class="text-3 text-xs grade__danger grade__preview-errors">
+          有 {{ preview.errors.length }} 条成绩无法换算（如“缺考”），已跳过；修正后重新预览即可。
+        </p>
+      </div>
     </section>
 
     <section v-if="detail" class="card">
@@ -454,6 +524,7 @@ function createPeriod() {
 .grade__table-wrap { overflow: auto; max-height: 420px; }
 .grade__state { padding: 26px; text-align: center; color: var(--text-3); font-size: 13px; }
 .grade__danger { color: var(--danger); }
+.grade__preview-errors { margin-top: 8px; }
 .grade__field .input[type='file'] { padding: 6px 8px; }
 @media (max-width: 900px) {
   .grade__form { grid-template-columns: 1fr 1fr; }

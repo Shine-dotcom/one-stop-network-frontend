@@ -92,6 +92,16 @@ export const uploadGradeImport = (file, params) => {
     headers: { 'Content-Type': 'multipart/form-data' }
   })
 }
+/** 只换算不落库：返回加权平均分、平均学分绩点与智育“考试课程分”。 */
+export const previewGradeImport = (file, params) => {
+  const form = new FormData()
+  form.append('file', file)
+  return http.post('/evaluation/grades/preview', form, {
+    params,
+    timeout: 60000,
+    headers: { 'Content-Type': 'multipart/form-data' }
+  })
+}
 export const listGradeImports = (params) => http.get('/evaluation/grades/imports', { params })
 export const getGradeImport = (id) => http.get(`/evaluation/grades/imports/${id}`)
 export const confirmGradeImport = (id) => http.post(`/evaluation/grades/imports/${id}/confirm`)
