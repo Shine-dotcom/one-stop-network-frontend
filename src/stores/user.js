@@ -21,8 +21,12 @@ export const useUserStore = defineStore('user', {
       return this.authorities.includes('ROLE_SUPER_ADMIN')
     },
     canReview() {
-      return ['ROLE_STUDENT', 'ROLE_TEACHER', 'ROLE_SCHOOL_LEADER'].some((r) =>
-        this.authorities.includes(r)
+      // 超级管理员可审核任意级别、任意作者的新闻（含本人），因此始终可见审核待办
+      return (
+        this.isSuperAdmin ||
+        ['ROLE_STUDENT', 'ROLE_TEACHER', 'ROLE_SCHOOL_LEADER'].some((r) =>
+          this.authorities.includes(r)
+        )
       )
     },
     profile: (s) => ({

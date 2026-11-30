@@ -1,8 +1,10 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { claimNews, pendingReviews, reviewNews } from '@/api/news'
+import { useUserStore } from '@/stores/user'
 import LIcon from '@/components/LIcon.vue'
 
+const userStore = useUserStore()
 const items = ref([])
 const loading = ref(false)
 const error = ref('')
@@ -72,7 +74,10 @@ onMounted(load)
     <div class="review__head">
       <div>
         <h2>审核待办</h2>
-        <p class="text-3 text-sm">三级逐级审核：学生会/班委 → 普通老师 → 校领导；不可越级、不能审核自己</p>
+        <p class="text-3 text-sm">三级逐级审核：学生会/班委 → 普通老师 → 校领导；普通审核人不可越级、不能审核自己提交的新闻</p>
+        <p v-if="userStore.isSuperAdmin" class="text-3 text-xs review__super">
+          超级管理员：可审核任意级别、任意作者的新闻（包括自己提交的）
+        </p>
       </div>
       <button class="btn btn--outline btn--sm" @click="load">
         <LIcon name="Send" :size="15" /> 刷新
@@ -107,7 +112,7 @@ onMounted(load)
         </div>
         <div class="review__actions">
           <button
-            v-if="item.workflowStatus === 'PENDING_REVIEW'"
+            v-if="item.canReview && item.workflowStatus === 'PENDING_REVIEW'"
             class="btn btn--outline btn--sm"
             :disabled="busyId === item.id"
             @click="claim(item)"
@@ -115,12 +120,25 @@ onMounted(load)
             认领
           </button>
           <router-link :to="`/news/${item.id}`" class="btn btn--ghost btn--sm">查看全文</router-link>
-          <button class="btn btn--primary btn--sm" :disabled="busyId === item.id" @click="approve(item)">
+          <button
+            v-if="item.canReview"
+            class="btn btn--primary btn--sm"
+            :disabled="busyId === item.id"
+            @click="approve(item)"
+          >
             通过
           </button>
-          <button class="btn btn--outline btn--sm review__danger" :disabled="busyId === item.id" @click="reject(item)">
+          <button
+            v-if="item.canReview"
+            class="btn btn--outline btn--sm review__danger"
+            :disabled="busyId === item.id"
+            @click="reject(item)"
+          >
             驳回
           </button>
+          <span v-if="!item.canReview" class="text-3 text-xs review__locked">
+            暂不可审核（本人提交或已被他人认领）
+          </span>
         </div>
       </div>
     </div>
@@ -139,6 +157,13 @@ onMounted(load)
   color: var(--danger);
   font-size: 13px;
   margin-bottom: 12px;
+}
+.review__super {
+  margin-top: 4px;
+  color: var(--primary);
+}
+.review__locked {
+  align-self: center;
 }
 .review__state {
   display: flex;

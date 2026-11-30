@@ -43,7 +43,7 @@ const routes = [
           title: '审核待办',
           icon: 'ListTodo',
           requiresAuth: true,
-          roles: ['ROLE_STUDENT', 'ROLE_TEACHER', 'ROLE_SCHOOL_LEADER']
+          roles: ['ROLE_STUDENT', 'ROLE_TEACHER', 'ROLE_SCHOOL_LEADER', 'ROLE_SUPER_ADMIN']
         }
       },
       {
