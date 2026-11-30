@@ -59,6 +59,23 @@ export const materialPreviewUrl = (id) => `/api/evaluation/materials/${id}/previ
 export const getWatermarkStyle = () => http.get('/evaluation/watermark-style')
 export const updateWatermarkStyle = (data) => http.put('/evaluation/watermark-style', data)
 
+// ---------------- 成绩导入与绩点（建周期前） ----------------
+export const uploadGradeImport = (file, params) => {
+  const form = new FormData()
+  form.append('file', file)
+  return http.post('/evaluation/grades/imports', form, {
+    params,
+    timeout: 60000,
+    headers: { 'Content-Type': 'multipart/form-data' }
+  })
+}
+export const listGradeImports = (params) => http.get('/evaluation/grades/imports', { params })
+export const getGradeImport = (id) => http.get(`/evaluation/grades/imports/${id}`)
+export const confirmGradeImport = (id) => http.post(`/evaluation/grades/imports/${id}/confirm`)
+export const deleteGradeImport = (id) => http.delete(`/evaluation/grades/imports/${id}`)
+export const gradePrecheck = (params) => http.get('/evaluation/grades/precheck', { params })
+export const gradeTemplateUrl = '/api/evaluation/grades/template'
+
 // ---------------- 成绩与计算 ----------------
 export const listScores = (academicYear, classCode) =>
   http.get('/evaluation/calculation/scores', { params: { academicYear, classCode } })

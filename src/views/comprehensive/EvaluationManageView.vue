@@ -7,6 +7,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import LIcon from '@/components/LIcon.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import GradeImportPanel from './GradeImportPanel.vue'
 import {
   archivePeriod,
   batchReview,
@@ -144,8 +145,10 @@ onBeforeUnmount(() => {
 })
 
 /* ---------------- Tab ---------------- */
-const tab = ref('periods')
+const tab = ref('grades')
+const gradePanelKey = ref(0)
 const tabs = [
+  { key: 'grades', label: '成绩导入', icon: 'FileText' },
   { key: 'periods', label: '申报周期', icon: 'CalendarDays' },
   { key: 'students', label: '学生档案', icon: 'GraduationCap' },
   { key: 'submissions', label: '申报审核', icon: 'ClipboardList' },
@@ -910,6 +913,7 @@ const watermarkPreviewStyle = computed(() => ({
    ======================================================== */
 const switchTab = (key) => {
   tab.value = key
+  if (key === 'grades') return
   if (key === 'periods') loadPeriods()
   else if (key === 'students') loadStudents()
   else if (key === 'submissions') openSubmissionsTab()
@@ -921,7 +925,8 @@ const switchTab = (key) => {
 }
 
 const refreshCurrent = () => {
-  if (tab.value === 'periods') loadPeriods()
+  if (tab.value === 'grades') gradePanelKey.value += 1
+  else if (tab.value === 'periods') loadPeriods()
   else if (tab.value === 'students') loadStudents()
   else if (tab.value === 'submissions') loadSubmissions()
   else if (tab.value === 'watermark') loadWatermark()
@@ -929,6 +934,16 @@ const refreshCurrent = () => {
     initCalc()
     loadNotifications()
   }
+}
+
+/** 成绩确认后，带着学年/班级/学期直接进入建周期弹窗。 */
+const onCreatePeriodFromGrade = (payload) => {
+  tab.value = 'periods'
+  openPeriodModal()
+  periodForm.academicYear = payload?.academicYear || ''
+  periodForm.className = payload?.className || ''
+  periodForm.term = payload?.term || '全学年'
+  loadPeriods()
 }
 
 onMounted(() => {
@@ -943,7 +958,7 @@ onMounted(() => {
     <div class="eval__head">
       <div>
         <h2>综测管理</h2>
-        <p class="text-3 text-sm">申报周期、学生档案、申报审核与计算任务统一管理（管理员）</p>
+        <p class="text-3 text-sm">成绩导入、申报周期、学生档案、申报审核与计算任务统一管理（管理员）</p>
       </div>
       <button class="btn btn--outline btn--sm" @click="refreshCurrent">刷新当前分区</button>
     </div>
@@ -970,6 +985,13 @@ onMounted(() => {
         {{ item.label }}
       </button>
     </div>
+
+    <!-- ================= 0. 成绩导入（建周期前） ================= -->
+    <GradeImportPanel
+      v-if="tab === 'grades'"
+      :key="gradePanelKey"
+      @create-period="onCreatePeriodFromGrade"
+    />
 
     <!-- ================= 1. 申报周期 ================= -->
     <section v-if="tab === 'periods'" class="card">

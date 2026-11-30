@@ -1,0 +1,452 @@
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+import LIcon from '@/components/LIcon.vue'
+import {
+  confirmGradeImport,
+  deleteGradeImport,
+  getGradeImport,
+  gradePrecheck,
+  gradeTemplateUrl,
+  listGradeImports,
+  listPeriodClasses,
+  uploadGradeImport
+} from '@/api/evaluation'
+
+/**
+ * 成绩导入与绩点计算（建申报周期前）。
+ * 上传 .xlsx 后先解析为 PARSED，确认后才作为正式基础数据；确认后引导进入申报周期。
+ */
+const emit = defineEmits(['create-period'])
+const TERMS = ['全学年', '第一学期', '第二学期']
+const STATUS = {
+  PARSED: { label: '待确认', cls: 'badge--warning' },
+  CONFIRMED: { label: '已确认', cls: 'badge--success' },
+  FAILED: { label: '解析失败', cls: 'badge--danger' }
+}
+
+const defaultAcademicYear = () => {
+  const now = new Date()
+  const year = now.getFullYear()
+  return now.getMonth() + 1 >= 8 ? `${year}-${year + 1}` : `${year - 1}-${year}`
+}
+
+const form = reactive({ academicYear: defaultAcademicYear(), className: '', term: '全学年' })
+const classes = ref([])
+const imports = ref([])
+const detail = ref(null)
+const selectedFile = ref(null)
+const fileInput = ref(null)
+const precheck = ref(null)
+const loading = ref(false)
+const uploading = ref(false)
+const confirming = ref(false)
+const deleting = ref(false)
+const error = ref('')
+const notice = ref('')
+
+const statusMeta = (status) => STATUS[status] || { label: status || '—', cls: 'badge--info' }
+const formatDateTime = (value) => {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString('zh-CN')
+}
+const fileSize = (bytes) => (!bytes ? '—' : bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`)
+
+onMounted(async () => {
+  await loadClasses()
+  await loadImports()
+  if (form.className) await loadPrecheck()
+})
+
+async function loadClasses() {
+  try {
+    classes.value = (await listPeriodClasses()) || []
+    if (!form.className && classes.value.length === 1) form.className = classes.value[0]
+  } catch {
+    classes.value = []
+  }
+}
+
+async function loadImports() {
+  loading.value = true
+  error.value = ''
+  try {
+    const params = {}
+    if (form.academicYear.trim()) params.academicYear = form.academicYear.trim()
+    if (form.className) params.className = form.className
+    imports.value = (await listGradeImports(params)) || []
+  } catch (e) {
+    error.value = e.message || '加载成绩导入记录失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadPrecheck() {
+  if (!form.academicYear.trim() || !form.className) {
+    precheck.value = null
+    return
+  }
+  try {
+    precheck.value = await gradePrecheck({
+      academicYear: form.academicYear.trim(),
+      className: form.className,
+      term: form.term
+    })
+  } catch {
+    precheck.value = null
+  }
+}
+
+async function onFilterChange() {
+  detail.value = null
+  selectedFile.value = null
+  if (fileInput.value) fileInput.value.value = ''
+  await Promise.all([loadImports(), loadPrecheck()])
+}
+
+function onFileChange(event) {
+  const file = event.target.files?.[0] || null
+  if (!file) {
+    selectedFile.value = null
+    return
+  }
+  if (!file.name.toLowerCase().endsWith('.xlsx')) {
+    error.value = '仅支持 .xlsx 成绩文件'
+    event.target.value = ''
+    selectedFile.value = null
+    return
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    error.value = '成绩文件不能超过 10MB'
+    event.target.value = ''
+    selectedFile.value = null
+    return
+  }
+  error.value = ''
+  selectedFile.value = file
+}
+
+async function upload() {
+  if (uploading.value) return
+  const academicYear = form.academicYear.trim()
+  if (!academicYear) return (error.value = '请填写学年')
+  if (!form.className) return (error.value = '请选择班级')
+  if (!selectedFile.value) return (error.value = '请选择 .xlsx 成绩文件')
+  uploading.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    detail.value = await uploadGradeImport(selectedFile.value, {
+      academicYear,
+      className: form.className,
+      term: form.term
+    })
+    notice.value = '成绩已解析，请核对明细后确认导入'
+    selectedFile.value = null
+    if (fileInput.value) fileInput.value.value = ''
+    await Promise.all([loadImports(), loadPrecheck()])
+  } catch (e) {
+    error.value = e.message || '成绩上传失败'
+  } finally {
+    uploading.value = false
+  }
+}
+
+async function openDetail(item) {
+  error.value = ''
+  try {
+    detail.value = await getGradeImport(item.id)
+  } catch (e) {
+    error.value = e.message || '加载成绩详情失败'
+  }
+}
+
+async function confirmCurrent() {
+  if (!detail.value || confirming.value) return
+  confirming.value = true
+  error.value = ''
+  try {
+    detail.value = await confirmGradeImport(detail.value.importView.id)
+    notice.value = '成绩批次已确认，可以继续创建申报周期'
+    await Promise.all([loadImports(), loadPrecheck()])
+  } catch (e) {
+    error.value = e.message || '确认成绩失败'
+  } finally {
+    confirming.value = false
+  }
+}
+
+async function remove(item) {
+  if (deleting.value) return
+  if (!window.confirm(`确认删除成绩批次「${item.originalFilename || item.id}」？`)) return
+  deleting.value = true
+  error.value = ''
+  try {
+    await deleteGradeImport(item.id)
+    if (detail.value?.importView?.id === item.id) detail.value = null
+    notice.value = '成绩批次已删除'
+    await Promise.all([loadImports(), loadPrecheck()])
+  } catch (e) {
+    error.value = e.message || '删除成绩批次失败'
+  } finally {
+    deleting.value = false
+  }
+}
+
+function createPeriod() {
+  emit('create-period', {
+    academicYear: form.academicYear.trim(),
+    className: form.className,
+    term: form.term
+  })
+}
+</script>
+
+<template>
+  <div class="grade">
+    <section class="card grade__intro">
+      <div>
+        <h3><LIcon name="FileText" :size="18" /> 成绩导入与绩点计算</h3>
+        <p class="text-3 text-sm">
+          建议先于申报周期完成：上传班级成绩 Excel，系统按学分加权计算平均分、平均绩点与智育折算分；
+          确认后再创建申报周期。成绩只作为基础数据，不直接替代人工审核。
+        </p>
+      </div>
+      <a class="btn btn--outline btn--sm" :href="gradeTemplateUrl">
+        <LIcon name="Download" :size="15" /> 下载模板
+      </a>
+    </section>
+
+    <p v-if="error" class="grade__alert grade__alert--error">
+      <LIcon name="TriangleAlert" :size="15" /><span>{{ error }}</span>
+      <button class="btn btn--ghost btn--sm" @click="error = ''">关闭</button>
+    </p>
+    <p v-if="notice" class="grade__alert grade__alert--ok">
+      <LIcon name="CircleCheck" :size="15" /><span>{{ notice }}</span>
+      <button class="btn btn--ghost btn--sm" @click="notice = ''">关闭</button>
+    </p>
+
+    <section class="card">
+      <header class="card__header">
+        <h3 class="card__title"><LIcon name="Upload" :size="17" /> 上传成绩文件</h3>
+        <span class="text-3 text-xs">.xlsx · ≤10MB · 最多 5000 行</span>
+      </header>
+      <div class="card__body grade__form">
+        <label class="grade__field">
+          <span class="text-3 text-xs">学年 *</span>
+          <input v-model="form.academicYear" class="input" maxlength="32" placeholder="如 2026-2027" @change="onFilterChange" />
+        </label>
+        <label class="grade__field">
+          <span class="text-3 text-xs">班级 *</span>
+          <select v-model="form.className" class="select" @change="onFilterChange">
+            <option value="">选择班级</option>
+            <option v-for="item in classes" :key="item" :value="item">{{ item }}</option>
+          </select>
+        </label>
+        <label class="grade__field">
+          <span class="text-3 text-xs">学期</span>
+          <select v-model="form.term" class="select" @change="onFilterChange">
+            <option v-for="item in TERMS" :key="item" :value="item">{{ item }}</option>
+          </select>
+        </label>
+        <label class="grade__field grade__field--file">
+          <span class="text-3 text-xs">成绩文件 *</span>
+          <input ref="fileInput" class="input" type="file" accept=".xlsx" @change="onFileChange" />
+        </label>
+        <div class="grade__form-actions">
+          <span v-if="selectedFile" class="text-3 text-xs">{{ selectedFile.name }} · {{ fileSize(selectedFile.size) }}</span>
+          <button class="btn btn--primary btn--sm" :disabled="uploading" @click="upload">
+            {{ uploading ? '解析中…' : '上传并解析' }}
+          </button>
+        </div>
+        <p class="text-3 text-xs grade__hint">
+          必填列：学号、课程、学分、成绩；可选列：姓名、课程代码、备注。备注中“免修”按 75 分、“缓考”按 60 分，
+          “补考”按表内成绩计算。绩点默认 5 分制：(成绩-50)/10，低于 60 分记 0。
+        </p>
+      </div>
+      <p v-if="precheck?.hasConfirmedImport" class="grade__precheck grade__precheck--ok">
+        <LIcon name="CircleCheck" :size="14" />
+        该学年班级已有确认成绩（批次 #{{ precheck.latestImportId }}，{{ precheck.studentCount }} 人，平均绩点
+        {{ precheck.averageGpa ?? '—' }}），可以创建申报周期。
+      </p>
+      <p v-else-if="form.className" class="grade__precheck grade__precheck--warn">
+        <LIcon name="TriangleAlert" :size="14" />
+        该学年班级还没有确认过的成绩批次；建议先导入并确认，再创建申报周期。
+      </p>
+    </section>
+
+    <section v-if="detail" class="card">
+      <header class="card__header">
+        <h3 class="card__title"><LIcon name="Table" :size="17" /> 解析结果 · 批次 #{{ detail.importView.id }}</h3>
+        <div class="grade__actions">
+          <span class="badge" :class="statusMeta(detail.importView.status).cls">{{ statusMeta(detail.importView.status).label }}</span>
+          <button
+            v-if="detail.importView.status === 'PARSED'"
+            class="btn btn--primary btn--sm"
+            :disabled="confirming"
+            @click="confirmCurrent"
+          >
+            {{ confirming ? '确认中…' : '确认导入' }}
+          </button>
+          <button v-if="detail.importView.status === 'CONFIRMED'" class="btn btn--primary btn--sm" @click="createPeriod">
+            下一步：创建申报周期
+          </button>
+        </div>
+      </header>
+      <div class="card__body">
+        <div class="grade__metrics">
+          <div><b>{{ detail.importView.totalRows }}</b><span>数据行</span></div>
+          <div><b>{{ detail.importView.validRows }}</b><span>有效行</span></div>
+          <div><b class="grade__danger">{{ detail.importView.errorRows }}</b><span>错误行</span></div>
+          <div><b>{{ detail.importView.studentCount ?? detail.students.length }}</b><span>学生数</span></div>
+          <div><b>{{ detail.importView.unknownStudents }}</b><span>未匹配档案</span></div>
+        </div>
+        <p class="text-3 text-xs">
+          {{ detail.importView.academicYear }} · {{ detail.importView.className }} · {{ detail.importView.term }} ·
+          上传 {{ formatDateTime(detail.importView.createdAt) }} · 文件 {{ detail.importView.originalFilename }}
+        </p>
+
+        <h4 class="grade__subtitle">学生绩点汇总</h4>
+        <div v-if="!detail.students.length" class="text-3 text-sm">暂无可汇总学生</div>
+        <div v-else class="grade__table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>学号</th>
+                <th>姓名</th>
+                <th>课程数</th>
+                <th>总学分</th>
+                <th>加权平均分</th>
+                <th>平均绩点</th>
+                <th>智育折算分</th>
+                <th>档案匹配</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in detail.students" :key="row.studentNumber">
+                <td class="fw-6">{{ row.studentNumber }}</td>
+                <td>{{ row.studentName || '—' }}</td>
+                <td>{{ row.courseCount }}</td>
+                <td>{{ row.totalCredits }}</td>
+                <td>{{ row.weightedAverage }}</td>
+                <td>{{ row.weightedGpa }}</td>
+                <td>{{ row.academicScore }}</td>
+                <td>
+                  <span v-if="row.matchedStudentId" class="badge badge--success">已匹配</span>
+                  <span v-else class="badge badge--warning">未匹配</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <template v-if="detail.errors.length">
+          <h4 class="grade__subtitle">错误明细（不参与绩点计算）</h4>
+          <div class="grade__table-wrap">
+            <table class="table">
+              <thead>
+                <tr><th>行</th><th>学号</th><th>课程</th><th>原始成绩</th><th>错误</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in detail.errors" :key="`${row.rowNumber}-${row.courseName}`">
+                  <td>{{ row.rowNumber }}</td>
+                  <td>{{ row.studentNumber || '—' }}</td>
+                  <td>{{ row.courseName || '—' }}</td>
+                  <td>{{ row.rawScore || '—' }}</td>
+                  <td class="grade__danger">{{ row.error }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
+      </div>
+    </section>
+
+    <section class="card">
+      <header class="card__header">
+        <h3 class="card__title"><LIcon name="History" :size="17" /> 导入记录</h3>
+        <button class="btn btn--outline btn--sm" @click="loadImports">刷新</button>
+      </header>
+      <div v-if="loading" class="grade__state">加载中…</div>
+      <div v-else-if="!imports.length" class="grade__state">暂无成绩导入记录</div>
+      <div v-else class="grade__table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>批次</th>
+              <th>学年</th>
+              <th>班级</th>
+              <th>学期</th>
+              <th>状态</th>
+              <th>行数</th>
+              <th>上传时间</th>
+              <th>文件</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in imports" :key="item.id">
+              <td>#{{ item.id }}</td>
+              <td>{{ item.academicYear }}</td>
+              <td>{{ item.className }}</td>
+              <td>{{ item.term }}</td>
+              <td><span class="badge" :class="statusMeta(item.status).cls">{{ statusMeta(item.status).label }}</span></td>
+              <td>{{ item.validRows }}/{{ item.totalRows }}</td>
+              <td class="text-3 text-xs">{{ formatDateTime(item.createdAt) }}</td>
+              <td class="text-3 text-xs">{{ item.originalFilename }}</td>
+              <td class="grade__actions">
+                <button class="btn btn--ghost btn--sm" @click="openDetail(item)">查看</button>
+                <button
+                  v-if="item.status !== 'CONFIRMED'"
+                  class="btn btn--ghost btn--sm grade__danger"
+                  :disabled="deleting"
+                  @click="remove(item)"
+                >
+                  删除
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.grade { display: flex; flex-direction: column; gap: 14px; }
+.grade__intro { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 20px; flex-wrap: wrap; }
+.grade__intro h3 { display: flex; align-items: center; gap: 8px; font-size: 17px; }
+.grade__intro p { margin-top: 5px; max-width: 820px; }
+.grade__alert { display: flex; align-items: center; gap: 8px; padding: 9px 13px; border-radius: 9px; font-size: 13px; }
+.grade__alert--error { background: var(--danger-soft); color: var(--danger); }
+.grade__alert--ok { background: var(--success-soft); color: var(--success); }
+.grade__alert .btn { margin-left: auto; }
+.grade__form { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; align-items: end; }
+.grade__field { display: flex; flex-direction: column; gap: 5px; }
+.grade__field--file { grid-column: span 2; }
+.grade__form-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.grade__hint { grid-column: 1 / -1; }
+.grade__precheck { display: flex; align-items: center; gap: 6px; margin: 0 16px 12px; padding: 8px 11px; border-radius: 8px; font-size: 12.5px; }
+.grade__precheck--ok { background: var(--success-soft); color: var(--success); }
+.grade__precheck--warn { background: var(--warning-soft); color: var(--warning); }
+.grade__actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.grade__metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+.grade__metrics div { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); }
+.grade__metrics b { font-size: 18px; }
+.grade__metrics span { font-size: 11.5px; color: var(--text-3); }
+.grade__subtitle { margin: 16px 0 8px; font-size: 13.5px; }
+.grade__table-wrap { overflow: auto; max-height: 420px; }
+.grade__state { padding: 26px; text-align: center; color: var(--text-3); font-size: 13px; }
+.grade__danger { color: var(--danger); }
+.grade__field .input[type='file'] { padding: 6px 8px; }
+@media (max-width: 900px) {
+  .grade__form { grid-template-columns: 1fr 1fr; }
+  .grade__metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .grade__form { grid-template-columns: 1fr; }
+  .grade__field--file { grid-column: auto; }
+}
+</style>
