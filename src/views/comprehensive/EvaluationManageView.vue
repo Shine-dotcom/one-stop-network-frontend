@@ -13,6 +13,7 @@ import StudentRosterPanel from './StudentRosterPanel.vue'
 import TeacherProfilePanel from './TeacherProfilePanel.vue'
 import {
   archivePeriod,
+  unarchivePeriod,
   auditArchives as fetchAuditArchives,
   auditMeta as fetchAuditMeta,
   batchReview,
@@ -487,6 +488,18 @@ const archiveCurrentPeriod = async (period) => {
   try {
     await archivePeriod(period.id)
     notify('success', '申报周期已归档')
+    await loadPeriods()
+  } catch (error) {
+    notifyError(error)
+  }
+}
+
+/** 取消归档：把封存的周期放回“已关闭”，重新出现在计算任务的可选范围里。 */
+const unarchiveCurrentPeriod = async (period) => {
+  if (!window.confirm(`确认取消归档「${period.academicYear} · ${period.className}」？取消后恢复为已关闭状态，可重新重算。`)) return
+  try {
+    await unarchivePeriod(period.id)
+    notify('success', '已取消归档，周期恢复为已关闭')
     await loadPeriods()
   } catch (error) {
     notifyError(error)
@@ -1841,6 +1854,13 @@ watch(
                   >
                     <LIcon name="Lock" :size="14" /> 归档
                   </button>
+                  <button
+                    v-else
+                    class="btn btn--ghost btn--sm"
+                    @click="unarchiveCurrentPeriod(period)"
+                  >
+                    <LIcon name="Unlock" :size="14" /> 取消归档
+                  </button>
                 </div>
               </td>
             </tr>
@@ -2208,6 +2228,9 @@ watch(
             <input v-model="calc.reason" class="input" maxlength="500" placeholder="如：公示前复核 / 期末统一重算" />
           </label>
         </div>
+        <p class="text-3 text-xs eval__calc-hint">
+          学年与班级只列出未归档的申报周期；已归档的周期需先在「申报周期」里点「取消归档」，恢复为已关闭后才能重算。
+        </p>
 
         <div class="eval__preview">
           <div v-if="previewLoading" class="eval__state">预估信息加载中…</div>
@@ -3695,6 +3718,11 @@ watch(
   grid-template-columns: minmax(160px, 220px) minmax(160px, 220px) minmax(220px, 1fr);
   gap: 12px;
   align-items: end;
+}
+
+.eval__calc-hint {
+  padding: 8px 20px 0;
+  line-height: 1.6;
 }
 
 .eval__field {

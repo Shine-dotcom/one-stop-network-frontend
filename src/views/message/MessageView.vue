@@ -1,33 +1,76 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
-import { messageTypeMeta } from '@/mock/messages'
 import LIcon from '@/components/LIcon.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
+/**
+ * 站内消息：数据来自综测模块 `/api/evaluation/notifications`。
+ * 目前两种通知：申报截止提醒（PERIOD_CLOSING）与综测成绩已生成（SCORE_READY）。
+ */
+const router = useRouter()
 const userStore = useUserStore()
 const filter = ref('all')
+const loading = ref(false)
+
+const KIND_META = {
+  PERIOD_CLOSING: { label: '截止提醒', badge: 'badge--warning', icon: 'Clock', to: '/evaluation/apply' },
+  SCORE_READY: { label: '成绩通知', badge: 'badge--success', icon: 'Trophy', to: '/comprehensive' }
+}
+const kindMeta = (kind) => KIND_META[kind] || { label: '系统通知', badge: 'badge--info', icon: 'BellRing', to: '' }
+
+const notifications = computed(() => userStore.notifications || [])
+const unread = computed(() => notifications.value.filter((n) => !n.readAt))
+const kinds = computed(() =>
+  Object.keys(KIND_META)
+    .map((key) => ({
+      key,
+      label: KIND_META[key].label,
+      count: notifications.value.filter((n) => n.kind === key).length
+    }))
+    .filter((k) => k.count > 0)
+)
 
 const tabs = computed(() => [
-  { key: 'all', label: `全部 ${userStore.messages.length}` },
-  { key: 'unread', label: `未读 ${userStore.unreadCount}` },
-  ...Object.entries(messageTypeMeta).map(([key, m]) => ({
-    key,
-    label: `${m.label} ${userStore.messages.filter((x) => x.type === key).length}`
-  }))
+  { key: 'all', label: `全部 ${notifications.value.length}` },
+  { key: 'unread', label: `未读 ${unread.value.length}` },
+  ...kinds.value
 ])
 
 const list = computed(() =>
-  userStore.messages.filter((m) => {
+  notifications.value.filter((n) => {
     if (filter.value === 'all') return true
-    if (filter.value === 'unread') return !m.read
-    return m.type === filter.value
+    if (filter.value === 'unread') return !n.readAt
+    return n.kind === filter.value
   })
 )
 
-function open(msg) {
-  userStore.markRead(msg.id)
+const formatTime = (value) => {
+  if (!value) return '—'
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return value
+  const now = new Date()
+  const sameDay = d.toDateString() === now.toDateString()
+  const pad = (n) => String(n).padStart(2, '0')
+  return sameDay
+    ? `今天 ${pad(d.getHours())}:${pad(d.getMinutes())}`
+    : `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
+
+const reload = async () => {
+  loading.value = true
+  await userStore.fetchNotifications()
+  loading.value = false
+}
+
+async function open(item) {
+  await userStore.markRead(item.id)
+  const to = kindMeta(item.kind).to
+  if (to) router.push(to)
+}
+
+onMounted(reload)
 </script>
 
 <template>
@@ -44,9 +87,14 @@ function open(msg) {
           {{ t.label }}
         </button>
       </div>
-      <button class="btn btn--outline btn--sm" @click="userStore.markAllRead()">
-        <LIcon name="MailOpen" /> 全部已读
-      </button>
+      <div class="msg__actions">
+        <button class="btn btn--outline btn--sm" :disabled="loading" @click="reload">
+          <LIcon name="Undo2" /> {{ loading ? '刷新中…' : '刷新' }}
+        </button>
+        <button class="btn btn--outline btn--sm" :disabled="!unread.length" @click="userStore.markAllRead()">
+          <LIcon name="MailOpen" /> 全部已读
+        </button>
+      </div>
     </div>
 
     <section v-if="list.length" class="msg__list">
@@ -54,24 +102,29 @@ function open(msg) {
         v-for="m in list"
         :key="m.id"
         class="msg__item card card--hover"
-        :class="{ 'is-unread': !m.read }"
+        :class="{ 'is-unread': !m.readAt }"
         @click="open(m)"
       >
-        <span class="msg__type" :class="messageTypeMeta[m.type].badge">
-          <LIcon :name="messageTypeMeta[m.type].icon" :size="17" />
+        <span class="msg__type" :class="kindMeta(m.kind).badge">
+          <LIcon :name="kindMeta(m.kind).icon" :size="17" />
         </span>
         <div class="msg__body">
-          <h4>{{ m.title }} <i v-if="!m.read" class="msg__dot"></i></h4>
-          <p>{{ m.summary }}</p>
+          <h4>{{ m.title }} <i v-if="!m.readAt" class="msg__dot"></i></h4>
+          <p>{{ m.content }}</p>
         </div>
         <div class="msg__aside">
-          <span class="badge" :class="messageTypeMeta[m.type].badge">{{ messageTypeMeta[m.type].label }}</span>
-          <time>{{ m.time }}</time>
+          <span class="badge" :class="kindMeta(m.kind).badge">{{ kindMeta(m.kind).label }}</span>
+          <time>{{ formatTime(m.createdAt) }}</time>
         </div>
       </article>
     </section>
 
-    <EmptyState v-else icon="Inbox" title="这里空空如也" hint="当前筛选条件下没有消息。" />
+    <EmptyState
+      v-else
+      icon="Inbox"
+      :title="loading ? '加载中…' : '暂时没有消息'"
+      hint="综测申报截止提醒、成绩生成通知会出现在这里。"
+    />
   </div>
 </template>
 
@@ -92,6 +145,12 @@ function open(msg) {
 
 .msg__tabs {
   flex-wrap: wrap;
+}
+
+.msg__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .msg__list {
@@ -165,5 +224,6 @@ function open(msg) {
 
 @media (max-width: 720px) {
   .msg__aside .badge { display: none; }
+  .msg__body p { white-space: normal; }
 }
 </style>

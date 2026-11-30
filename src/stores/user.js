@@ -1,15 +1,23 @@
 import { defineStore } from 'pinia'
 import { fetchMe, login as apiLogin, logout as apiLogout, changePassword as apiChangePassword } from '@/api/auth'
-import { mockMessages } from '@/mock/messages'
+import {
+  listInboxNotifications,
+  unreadInboxCount,
+  readInboxNotification,
+  readAllInboxNotifications
+} from '@/api/evaluation'
 
 /**
- * 用户状态：登录信息来自后端 /api/auth/me，消息仍为本地演示数据。
+ * 用户状态：登录信息来自后端 /api/auth/me；
+ * 站内通知来自综测模块 /api/evaluation/notifications（截止提醒、成绩已生成等）。
  */
 export const useUserStore = defineStore('user', {
   state: () => ({
     user: null,
     loaded: false,
-    messages: mockMessages()
+    notifications: [],
+    notificationUnread: 0,
+    notificationsLoading: false
   }),
   getters: {
     isLoggedIn: (s) => !!s.user,
@@ -42,7 +50,7 @@ export const useUserStore = defineStore('user', {
       studentId: s.user?.username || '—',
       avatarText: s.user?.avatarText || '?'
     }),
-    unreadCount: (s) => s.messages.filter((m) => !m.read).length
+    unreadCount: (s) => s.notificationUnread
   },
   actions: {
     async fetchMe() {
@@ -66,18 +74,63 @@ export const useUserStore = defineStore('user', {
         // 忽略退出失败，前端仍清理本地状态
       }
       this.user = null
+      this.notifications = []
+      this.notificationUnread = 0
     },
     /** 修改密码后刷新本地用户，mustChangePassword 会被清掉。 */
     async changePassword(data) {
       this.user = await apiChangePassword(data)
       return this.user
     },
-    markRead(id) {
-      const msg = this.messages.find((m) => m.id === id)
-      if (msg) msg.read = true
+    /** 拉取站内通知（综测截止提醒、成绩已生成等）。未登录直接跳过。 */
+    async fetchNotifications() {
+      if (!this.user) return
+      this.notificationsLoading = true
+      try {
+        const [list, unread] = await Promise.all([
+          listInboxNotifications(),
+          unreadInboxCount()
+        ])
+        this.notifications = list || []
+        this.notificationUnread = Number(unread?.count ?? 0)
+      } catch {
+        this.notifications = []
+        this.notificationUnread = 0
+      } finally {
+        this.notificationsLoading = false
+      }
     },
-    markAllRead() {
-      this.messages.forEach((m) => (m.read = true))
+    async refreshNotificationUnread() {
+      if (!this.user) return
+      try {
+        const unread = await unreadInboxCount()
+        this.notificationUnread = Number(unread?.count ?? 0)
+      } catch {
+        this.notificationUnread = 0
+      }
+    },
+    async markRead(id) {
+      const item = this.notifications.find((n) => n.id === id)
+      if (!item || item.readAt) return
+      try {
+        await readInboxNotification(id)
+        item.readAt = new Date().toISOString()
+        this.notificationUnread = Math.max(0, this.notificationUnread - 1)
+      } catch {
+        // 标记失败不打断阅读
+      }
+    },
+    async markAllRead() {
+      try {
+        await readAllInboxNotifications()
+        const now = new Date().toISOString()
+        this.notifications.forEach((n) => {
+          if (!n.readAt) n.readAt = now
+        })
+        this.notificationUnread = 0
+      } catch {
+        // 忽略
+      }
     }
   }
 })

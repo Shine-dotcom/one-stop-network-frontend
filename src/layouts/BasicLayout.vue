@@ -1,10 +1,18 @@
 <script setup>
+import { onMounted, watch } from 'vue'
 import AppSidebar from './AppSidebar.vue'
 import AppHeader from './AppHeader.vue'
 import LIcon from '@/components/LIcon.vue'
 import { useUserStore } from '@/stores/user'
 
 const userStore = useUserStore()
+
+// 站内通知挂在综测模块下：进入后台后拉一次，登录状态变化时同步刷新未读角标。
+const syncNotifications = () => {
+  if (userStore.isLoggedIn) userStore.fetchNotifications()
+}
+onMounted(syncNotifications)
+watch(() => userStore.isLoggedIn, syncNotifications)
 </script>
 
 <template>

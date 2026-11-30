@@ -95,6 +95,8 @@ export const closePeriod = (id) => http.post(`/evaluation/periods/${id}/close`)
 export const extendPeriod = (id, closeAt) => http.post(`/evaluation/periods/${id}/extend`, { closeAt })
 export const cancelScheduledOpen = (id) => http.delete(`/evaluation/periods/${id}/schedule/open`)
 export const archivePeriod = (id) => http.post(`/evaluation/periods/${id}/archive`)
+/** 取消归档：归档只是封存，取消后恢复为已关闭状态，可重新进入计算范围。 */
+export const unarchivePeriod = (id) => http.post(`/evaluation/periods/${id}/unarchive`)
 export const periodAudit = (id) => http.get(`/evaluation/periods/${id}/audit`)
 
 // ---------------- 站内通知 ----------------
