@@ -130,7 +130,7 @@ svg {
 .btn--grad {
   background: var(--grad);
   color: #fff;
-  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
+  box-shadow: 0 4px 14px rgba(45, 140, 240, 0.35);
 }
 .btn--grad:hover {
   filter: brightness(1.05);

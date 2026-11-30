@@ -101,7 +101,7 @@ const submit = async () => {
   display: grid;
   place-items: center;
   background:
-    radial-gradient(700px 340px at 15% 0%, rgba(99, 102, 241, 0.14), transparent),
+    radial-gradient(700px 340px at 15% 0%, rgba(45, 140, 240, 0.14), transparent),
     radial-gradient(600px 320px at 90% 100%, rgba(192, 132, 252, 0.12), transparent),
     var(--bg);
   padding: 24px;
@@ -125,7 +125,7 @@ const submit = async () => {
   border-radius: 16px;
   background: var(--grad);
   margin-bottom: 10px;
-  box-shadow: 0 8px 20px rgba(99, 102, 241, 0.4);
+  box-shadow: 0 8px 20px rgba(45, 140, 240, 0.4);
 }
 
 .login__card h2 {

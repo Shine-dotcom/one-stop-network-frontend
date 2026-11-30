@@ -101,7 +101,7 @@ const today = computed(() =>
   background: var(--grad);
   color: #fff;
   overflow: hidden;
-  box-shadow: 0 12px 32px rgba(99, 102, 241, 0.32);
+  box-shadow: 0 12px 32px rgba(45, 140, 240, 0.32);
 }
 
 .hero::after {

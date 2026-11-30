@@ -52,6 +52,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 <template>
   <header class="header">
     <div class="header__left">
+      <img class="header__logo" src="/images/sru.jpg" alt="校徽" />
       <h1 class="header__title">{{ route.meta.title || '一站式学生社区' }}</h1>
       <span class="header__crumb">/ 社区工作台</span>
     </div>
@@ -104,27 +105,37 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   gap: 16px;
   height: var(--header-h);
   padding: 0 24px;
-  background: color-mix(in srgb, var(--panel) 82%, transparent);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border-soft);
+  background: var(--header-bg);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--header-text);
 }
 
 .header__left {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   min-width: 0;
+}
+
+.header__logo {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #fff;
+  flex-shrink: 0;
 }
 
 .header__title {
   font-size: 17px;
   font-weight: 700;
   white-space: nowrap;
+  color: var(--header-text);
 }
 
 .header__crumb {
   font-size: 12.5px;
-  color: var(--text-3);
+  color: var(--header-text-soft);
   white-space: nowrap;
 }
 
@@ -136,17 +147,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   width: min(340px, 34vw);
   height: 36px;
   padding: 0 12px;
-  border: 1px solid var(--border);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 999px;
-  background: var(--panel-soft);
-  color: var(--text-3);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--header-text-soft);
   cursor: pointer;
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .header__search:focus-within {
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px var(--primary-soft);
+  box-shadow: 0 0 0 3px rgba(45, 140, 240, 0.25);
 }
 
 .header__search input {
@@ -157,8 +168,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   background: transparent;
   font-size: 13.5px;
   font-family: inherit;
-  color: var(--text-1);
+  color: var(--header-text);
   cursor: text;
+}
+
+.header__search input::placeholder {
+  color: var(--header-text-soft);
 }
 
 .header__search input::-webkit-search-cancel-button {
@@ -169,9 +184,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   font-size: 11px;
   padding: 2px 6px;
   border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  color: var(--text-3);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--header-text-soft);
   font-family: inherit;
 }
 
@@ -188,18 +203,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   place-items: center;
   width: 36px;
   height: 36px;
-  border: 1px solid var(--border);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 50%;
-  background: var(--panel);
-  color: var(--text-2);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--header-text);
   cursor: pointer;
   transition: all 0.18s ease;
 }
 
 .header__icon-btn:hover {
-  color: var(--primary);
-  border-color: var(--primary-soft-2);
-  background: var(--primary-soft);
+  color: #fff;
+  border-color: var(--primary);
+  background: var(--primary);
 }
 
 .header__badge {
@@ -217,7 +232,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   font-weight: 600;
   display: grid;
   place-items: center;
-  border: 2px solid var(--panel);
+  border: 2px solid var(--header-bg);
   box-sizing: content-box;
 }
 
@@ -227,7 +242,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: var(--grad);
+  background: var(--warning);
   color: #fff;
   font-weight: 600;
   cursor: pointer;

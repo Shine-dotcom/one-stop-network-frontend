@@ -69,7 +69,7 @@ const modules = [
   color: #fff;
   font-size: 26px;
   font-weight: 700;
-  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.35);
+  box-shadow: 0 6px 18px rgba(45, 140, 240, 0.35);
   flex-shrink: 0;
 }
 

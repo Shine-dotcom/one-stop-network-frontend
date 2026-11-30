@@ -129,10 +129,11 @@ const onLogout = async () => {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  background: var(--panel);
-  border-right: 1px solid var(--border);
+  background: var(--header-bg-2);
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
   transition: width 0.22s ease;
   overflow: hidden;
+  color: var(--header-text);
 }
 
 .sidebar--collapsed {
@@ -147,6 +148,7 @@ const onLogout = async () => {
   height: var(--header-h);
   padding: 0 16px;
   flex-shrink: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .sidebar__logo-mark {
@@ -154,10 +156,21 @@ const onLogout = async () => {
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 11px;
-  background: var(--grad);
-  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.35);
+  border-radius: 50%;
+  overflow: hidden;
+  background: #fff;
   flex-shrink: 0;
+}
+
+.sidebar__logo-mark svg {
+  display: none;
+}
+
+.sidebar__logo-mark::before {
+  content: '';
+  width: 100%;
+  height: 100%;
+  background: url('/images/sru.jpg') center / cover no-repeat;
 }
 
 .sidebar__logo-text {
@@ -168,13 +181,14 @@ const onLogout = async () => {
   letter-spacing: 0.5px;
   line-height: 1.25;
   white-space: nowrap;
+  color: var(--header-text);
 }
 
 .sidebar__logo-text small {
   font-size: 9.5px;
   font-weight: 500;
   letter-spacing: 1.6px;
-  color: var(--text-3);
+  color: var(--header-text-soft);
 }
 
 /* 导航 */
@@ -190,7 +204,7 @@ const onLogout = async () => {
 
 .sidebar__group-label {
   font-size: 11.5px;
-  color: var(--text-3);
+  color: var(--header-text-soft);
   padding: 6px 10px;
   letter-spacing: 1px;
   white-space: nowrap;
@@ -204,20 +218,20 @@ const onLogout = async () => {
   margin: 2px 0;
   padding: 9px 11px;
   border-radius: var(--radius-sm);
-  color: var(--text-2);
+  color: var(--header-text-soft);
   font-size: 14px;
   white-space: nowrap;
   transition: background 0.16s ease, color 0.16s ease;
 }
 
 .sidebar__item:hover {
-  background: var(--panel-soft);
-  color: var(--text-1);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--header-text);
 }
 
 .sidebar__item.is-active {
-  background: var(--primary-soft);
-  color: var(--primary);
+  background: var(--primary);
+  color: #fff;
   font-weight: 600;
 }
 
@@ -235,7 +249,7 @@ const onLogout = async () => {
   height: 7px;
   border-radius: 50%;
   background: var(--danger);
-  border: 2px solid var(--panel);
+  border: 2px solid var(--header-bg-2);
   box-sizing: content-box;
 }
 
@@ -259,7 +273,7 @@ const onLogout = async () => {
   align-items: center;
   gap: 8px;
   padding: 12px;
-  border-top: 1px solid var(--border-soft);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .sidebar__user {
@@ -276,7 +290,7 @@ const onLogout = async () => {
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  background: var(--grad);
+  background: var(--warning);
   color: #fff;
   font-size: 14px;
   font-weight: 600;
@@ -293,11 +307,12 @@ const onLogout = async () => {
 
 .sidebar__user-info b {
   font-size: 13.5px;
+  color: var(--header-text);
 }
 
 .sidebar__user-info small {
   font-size: 11.5px;
-  color: var(--text-3);
+  color: var(--header-text-soft);
 }
 
 .sidebar__collapse {
@@ -308,14 +323,14 @@ const onLogout = async () => {
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: var(--text-3);
+  color: var(--header-text-soft);
   cursor: pointer;
   flex-shrink: 0;
 }
 
 .sidebar__collapse:hover {
-  background: var(--panel-soft);
-  color: var(--primary);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
 }
 
 .sidebar--collapsed .sidebar__logo {

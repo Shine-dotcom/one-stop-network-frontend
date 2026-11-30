@@ -1,5 +1,5 @@
 /* ============================================================
-   设计令牌 Design Tokens —— 简约清新 · 留白 · 单一主色
+   设计令牌 Design Tokens —— 后台管理系统风格（深色顶栏 · 蓝主色）
    切换暗色模式：html.dark
    ============================================================ */
 :root {
@@ -13,36 +13,42 @@
   --content-max: 1200px;
 
   /* 圆角与阴影 */
-  --radius-lg: 20px;
-  --radius: 14px;
-  --radius-sm: 10px;
-  --shadow-sm: 0 1px 2px rgba(31, 36, 48, 0.04), 0 2px 8px rgba(31, 36, 48, 0.05);
-  --shadow-md: 0 8px 28px rgba(31, 36, 48, 0.10);
+  --radius-lg: 10px;
+  --radius: 8px;
+  --radius-sm: 6px;
+  --shadow-sm: 0 1px 2px rgba(31, 36, 48, 0.04), 0 2px 8px rgba(31, 36, 48, 0.06);
+  --shadow-md: 0 8px 28px rgba(31, 36, 48, 0.12);
 
   /* 色彩 · 浅色 */
-  --bg: #f5f6fa;
+  --bg: #f2f4f7;
   --panel: #ffffff;
-  --panel-soft: #f8f9fc;
-  --text-1: #1f2430;
+  --panel-soft: #f7f8fa;
+  --text-1: #2b2f3a;
   --text-2: #5b6272;
   --text-3: #9aa1b3;
-  --border: #e8eaf1;
-  --border-soft: #f0f1f7;
+  --border: #e4e7ed;
+  --border-soft: #eef0f4;
 
-  --primary: #6366f1;
-  --primary-hover: #5457e5;
-  --primary-soft: #eef0ff;
-  --primary-soft-2: #dfe2ff;
-  --grad: linear-gradient(135deg, #6366f1 0%, #8b5cf6 55%, #c084fc 100%);
+  /* 顶栏 / 侧栏深色 */
+  --header-bg: #2f3542;
+  --header-bg-2: #262b36;
+  --header-text: #e8eaef;
+  --header-text-soft: #9aa3b5;
 
-  --success: #10b981;
-  --success-soft: #e5f7ef;
-  --warning: #f59e0b;
-  --warning-soft: #fdf3e0;
-  --danger: #ef4444;
-  --danger-soft: #fdeaea;
-  --info: #0ea5e9;
-  --info-soft: #e4f4fd;
+  --primary: #2d8cf0;
+  --primary-hover: #1f7ae0;
+  --primary-soft: #e6f3ff;
+  --primary-soft-2: #c6e4ff;
+  --grad: linear-gradient(135deg, #2d8cf0 0%, #2f9df5 55%, #35b3f7 100%);
+
+  --success: #19be6b;
+  --success-soft: #e2f7ec;
+  --warning: #ff9900;
+  --warning-soft: #fff3e0;
+  --danger: #ed4014;
+  --danger-soft: #fde9e5;
+  --info: #2db7f5;
+  --info-soft: #e4f5fe;
 }
 
 html.dark {
@@ -55,10 +61,15 @@ html.dark {
   --border: #2c3142;
   --border-soft: #262b3b;
 
-  --primary: #7c7ff2;
-  --primary-hover: #8d90f5;
-  --primary-soft: #272c4e;
-  --primary-soft-2: #303660;
+  --header-bg: #1c202b;
+  --header-bg-2: #161a23;
+  --header-text: #e9ebf4;
+  --header-text-soft: #8b93a7;
+
+  --primary: #4da1f2;
+  --primary-hover: #63aff4;
+  --primary-soft: #1d3350;
+  --primary-soft-2: #254063;
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35), 0 2px 10px rgba(0, 0, 0, 0.28);
   --shadow-md: 0 10px 32px rgba(0, 0, 0, 0.42);
