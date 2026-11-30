@@ -63,12 +63,7 @@ const submit = async () => {
 <template>
   <div class="login">
     <div class="login__card card">
-      <span class="login__logo">
-        <svg viewBox="0 0 32 32" width="26" height="26">
-          <path d="M6 23c4-12 16-12 20 0" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" />
-          <circle cx="16" cy="10.5" r="3.2" fill="#fff" />
-        </svg>
-      </span>
+      <img class="login__logo" src="/images/sru.jpg" alt="上饶师范学院校徽" />
       <h2>一站式学生社区</h2>
       <p class="login__sub">统一身份认证登录</p>
 
@@ -139,14 +134,10 @@ const submit = async () => {
 }
 
 .login__logo {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  border-radius: 16px;
-  background: var(--grad);
+  width: 88px;
+  height: auto;
   margin-bottom: 10px;
-  box-shadow: 0 8px 20px rgba(45, 140, 240, 0.4);
+  display: block;
 }
 
 .login__card h2 {
