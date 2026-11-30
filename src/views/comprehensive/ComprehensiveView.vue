@@ -36,6 +36,16 @@ const dims = computed(() =>
   DIM_META.map((m) => ({ ...m, score: Number(summary.value?.[m.key] ?? 0) }))
 )
 
+/** 智育 = 考试课程分（成绩导入折算）+ 奖励分（审核通过的申报）。 */
+const academicBreakdown = computed(() => {
+  const s = summary.value
+  if (!s || !s.hasAcademicCourseScore) return null
+  return {
+    course: Number(s.academicCourseScore ?? 0),
+    reward: Number(s.academicReward ?? 0)
+  }
+})
+
 const CATEGORY_LABEL = {
   MORAL: '德育素质',
   ACADEMIC: '智育素质',
@@ -184,7 +194,7 @@ onMounted(loadPeriods)
             </span>
             <span v-if="percent != null" class="badge badge--primary">前 {{ percent }}%</span>
           </div>
-          <p class="total__note">* 数据来自后端审核通过记录，公示结果以学院最终审核为准</p>
+          <p class="total__note">* 数据来自政策基本分、成绩导入折算与审核通过的申报记录，公示结果以学院最终审核为准</p>
         </section>
 
         <section class="card dims">
@@ -195,7 +205,12 @@ onMounted(loadPeriods)
           <div class="dims__list">
             <div v-for="d in dims" :key="d.key" class="dim">
               <div class="dim__row">
-                <span class="dim__name">{{ d.name }} <em class="text-xs text-3">{{ d.weight }}</em></span>
+                <span class="dim__name">
+                  {{ d.name }} <em class="text-xs text-3">{{ d.weight }}</em>
+                  <small v-if="d.key === 'academic' && academicBreakdown" class="dim__note text-xs text-3">
+                    课程分 {{ academicBreakdown.course.toFixed(2) }} + 奖励分 {{ academicBreakdown.reward.toFixed(2) }}
+                  </small>
+                </span>
                 <span class="dim__score fw-6">{{ d.score.toFixed(2) }}</span>
               </div>
               <div class="dim__bar">
@@ -203,6 +218,9 @@ onMounted(loadPeriods)
               </div>
             </div>
           </div>
+          <p class="dims__note text-xs text-3">
+            德育 12、身心 3、美育 2、劳育 2 为政策基本分；智育为考试课程分 + 奖励分。总分 = 各分项按满分（20 / 55 / 9 / 8 / 8）归一化后加权求和，满分 100。扣分以审核通过的负数记录冲减。
+          </p>
         </section>
       </div>
 
@@ -237,6 +255,9 @@ onMounted(loadPeriods)
             </tbody>
           </table>
         </div>
+        <p class="cp__footnote text-3 text-xs">
+          申报明细只列出经审核通过的申报记录；智育“考试课程分”由学院导入的课程成绩按学分加权折算，不重复列入明细。
+        </p>
       </section>
     </template>
   </div>
@@ -347,12 +368,22 @@ onMounted(loadPeriods)
   padding: 20px;
 }
 
+.dims__note {
+  padding: 0 20px 16px;
+  line-height: 1.6;
+}
+
 .dim__row {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
   margin-bottom: 6px;
   font-size: 13.5px;
+}
+
+.dim__note {
+  margin-left: 6px;
+  font-weight: 400;
 }
 
 .dim__bar {
@@ -373,6 +404,11 @@ onMounted(loadPeriods)
 .table-wrap {
   padding: 6px 14px 14px;
   overflow-x: auto;
+}
+
+.cp__footnote {
+  padding: 0 14px 12px;
+  line-height: 1.6;
 }
 
 @media (max-width: 980px) {
