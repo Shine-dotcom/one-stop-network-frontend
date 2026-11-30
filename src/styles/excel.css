@@ -1,0 +1,130 @@
+/* ============================================================
+   Excel 皮肤 —— 在 tokens/base 之上做“尖方形”收口
+   1) 全局直角：杀掉组件里写死的圆角（含 999px / 50%）
+   2) 去掉投影：层次靠 1px 细线
+   3) 工作区铺网格纸，模拟表格底纹
+   ============================================================ */
+
+/* ---------- 1. 全部直角 ---------- */
+*,
+*::before,
+*::after {
+  border-radius: 0 !important;
+}
+
+/* ---------- 2. 去投影 / 去渐变面 ---------- */
+.card,
+.card--hover:hover,
+.btn,
+.btn--grad,
+.segmented,
+.segmented__item.is-active,
+.header__search,
+.header__icon-btn,
+.header__avatar,
+.sidebar__logo-mark,
+.sidebar__avatar,
+.login__card,
+.login__logo {
+  box-shadow: none !important;
+}
+
+.header__icon-btn:hover {
+  color: #fff;
+  border-color: var(--primary);
+  background: var(--primary);
+}
+
+/* 头像是方块单元格，不再做圆形色块 */
+.header__avatar,
+.sidebar__avatar {
+  border: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+/* 顶栏 / 侧栏保持深色，但用 1px 硬分隔线代替圆角和柔光 */
+.header {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.header__search {
+  border-radius: 0;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.header__icon-btn {
+  border-radius: 0;
+}
+
+/* ---------- 3. 纯色底，不再铺网格底纹 ---------- */
+.layout__content {
+  background: var(--bg);
+}
+
+/* 登录 / 改密页同样纯色底 */
+.login,
+.pwd {
+  background: var(--bg) !important;
+}
+
+/* 首页 / 个人页的大色块：去掉投影和漂浮的装饰圆，只留一块纯色 */
+.hero,
+.me__avatar,
+.pwd__icon,
+.login__logo {
+  box-shadow: none !important;
+}
+
+.hero::before,
+.hero::after,
+.hero__deco {
+  display: none !important;
+}
+
+/* ---------- 4. 表格收口：外层容器不留白边，横向滚动对齐网格 ---------- */
+.table-wrap,
+.table-container,
+.table-scroll {
+  border-radius: 0;
+}
+
+/* 表格外框只留一圈，避免与容器边框叠成双线 */
+.table {
+  border-collapse: collapse;
+}
+
+/* 表头单元格做轻微纵向分隔，第一列加粗，像冻结的首列 */
+.table th:first-child,
+.table td:first-child {
+  font-weight: 600;
+}
+
+/* 数值列右对齐的表格（有 .num 类时）统一等宽数字 */
+.table td.num,
+.table th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 5. 卡片头部做成“列标题栏” ---------- */
+.card__header {
+  min-height: 34px;
+}
+
+/* 弹窗 / 抽屉：直角 + 硬边 */
+.modal,
+.dialog,
+.drawer,
+.dropdown,
+.popper,
+[role='dialog'] {
+  border-radius: 0 !important;
+}
+
+/* 进度条 / 分页等小零件一律方头 */
+.progress,
+.progress i,
+.pagination__item,
+.tab,
+.tabs__item {
+  border-radius: 0 !important;
+}

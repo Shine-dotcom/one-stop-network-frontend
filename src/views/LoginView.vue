@@ -124,10 +124,7 @@ const submit = async () => {
   min-height: 100vh;
   display: grid;
   place-items: center;
-  background:
-    radial-gradient(700px 340px at 15% 0%, rgba(45, 140, 240, 0.14), transparent),
-    radial-gradient(600px 320px at 90% 100%, rgba(192, 132, 252, 0.12), transparent),
-    var(--bg);
+  background: var(--bg);
   padding: 24px;
 }
 

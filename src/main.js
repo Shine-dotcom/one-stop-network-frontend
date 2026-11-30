@@ -5,6 +5,7 @@ import router from './router'
 
 import './styles/tokens.css'
 import './styles/base.css'
+import './styles/excel.css'
 
 const app = createApp(App)
 app.use(createPinia())
