@@ -33,7 +33,11 @@ const strength = computed(() => {
 
 function validate() {
   if (!form.oldPassword) return '请输入原密码（导入账号为初始密码 123456）'
-  if (form.newPassword.length < 6 || form.newPassword.length > 32) return '新密码长度需为 6~32 位'
+  if (form.newPassword.length < 8 || form.newPassword.length > 32) return '新密码长度需为 8~32 位'
+  if (!/[A-Za-z]/.test(form.newPassword) || !/\d/.test(form.newPassword)) return '新密码需同时包含字母和数字'
+  if (account.value && account.value.length >= 4 && form.newPassword.toLowerCase().includes(account.value.toLowerCase())) {
+    return '新密码不能包含账号（学号/工号）'
+  }
   if (form.newPassword === form.oldPassword) return '新密码不能与原密码相同'
   if (form.newPassword === account.value) return '新密码不能与账号（学号/工号）相同'
   if (form.newPassword !== form.confirmPassword) return '两次输入的新密码不一致'
@@ -88,7 +92,7 @@ async function signOut() {
         </label>
         <label class="pwd__field">
           <span>新密码</span>
-          <input v-model="form.newPassword" class="input" type="password" autocomplete="new-password" placeholder="6~32 位，建议字母+数字" />
+          <input v-model="form.newPassword" class="input" type="password" autocomplete="new-password" placeholder="8~32 位，需同时含字母和数字" />
         </label>
         <div class="pwd__strength">
           <i v-for="n in 3" :key="n" :class="{ 'is-on': strength >= n }"></i>
