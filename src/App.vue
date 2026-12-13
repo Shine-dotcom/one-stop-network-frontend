@@ -1,9 +1,15 @@
 <script setup>
-import { onMounted } from 'vue'
+import { onMounted, watch } from 'vue'
 import { useAppStore } from '@/stores/app'
+import { initNative, syncStatusBarNative } from '@/utils/native'
 
 const appStore = useAppStore()
-onMounted(() => appStore.applyTheme())
+onMounted(() => {
+  appStore.applyTheme()
+  initNative()
+  syncStatusBarNative(appStore.theme)
+})
+watch(() => appStore.theme, (t) => syncStatusBarNative(t))
 </script>
 
 <template>

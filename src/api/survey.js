@@ -1,4 +1,4 @@
-import http from './http'
+import http, { getBlob } from './http'
 
 /** 问卷列表：本人创建的（全部状态）+ 已发布问卷 */
 export const listSurveys = () => http.get('/surveys')
@@ -90,45 +90,40 @@ export const surveyReportImageUrl = (id, params = {}) => {
 
 /** 下载单张图表 PNG（服务端渲染，带问卷名称与生成时间水印）；fileName 为自定义主名 */
 export const downloadSurveyReportImage = (id, params = {}, fileName) =>
-  http.get(`/surveys/${id}/report/image`, {
+  getBlob(`/surveys/${id}/report/image`, {
     params: {
       ...params,
       watermark: true,
       download: true,
       ...(fileName ? { fileName } : {})
     },
-    responseType: 'blob',
     timeout: 60000
   })
 
 /** 导出统计报表 Excel；fileName 为自定义主名，留空回退服务端默认命名 */
 export const downloadSurveyReportStatistics = (id, fileName) =>
-  http.get(`/surveys/${id}/report/statistics`, {
+  getBlob(`/surveys/${id}/report/statistics`, {
     params: fileName ? { fileName } : {},
-    responseType: 'blob',
     timeout: 60000
   })
 
 /** 导出答卷清单 Excel；fileName 为自定义主名 */
 export const downloadSurveyReportResponses = (id, fileName) =>
-  http.get(`/surveys/${id}/report/responses`, {
+  getBlob(`/surveys/${id}/report/responses`, {
     params: fileName ? { fileName } : {},
-    responseType: 'blob',
     timeout: 60000
   })
 
 /** 导出全部图表图片 ZIP；包内文件统一命名并自动编号 */
 export const downloadSurveyReportCharts = (id, fileName) =>
-  http.get(`/surveys/${id}/report/charts`, {
+  getBlob(`/surveys/${id}/report/charts`, {
     params: fileName ? { fileName } : {},
-    responseType: 'blob',
     timeout: 120000
   })
 
 /** 批量打包导出：统计报表 + 答卷清单 + 图表图片；包内文件统一命名并自动编号 */
 export const downloadSurveyReportPackage = (id, fileName) =>
-  http.get(`/surveys/${id}/report/package`, {
+  getBlob(`/surveys/${id}/report/package`, {
     params: fileName ? { fileName } : {},
-    responseType: 'blob',
     timeout: 120000
   })

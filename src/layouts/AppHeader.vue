@@ -52,6 +52,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 <template>
   <header class="header">
     <div class="header__left">
+      <button
+        class="header__icon-btn header__menu"
+        title="打开菜单"
+        aria-label="打开菜单"
+        @click="appStore.toggleDrawer()"
+      >
+        <LIcon name="Menu" :size="19" />
+      </button>
       <img class="header__logo" src="/images/sru.jpg" alt="校徽" />
       <h1 class="header__title">{{ route.meta.title || '一站式学生社区' }}</h1>
       <span class="header__crumb">/ 社区工作台</span>
@@ -248,9 +256,39 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   cursor: pointer;
 }
 
+.header__menu {
+  display: none;
+}
+
 @media (max-width: 900px) {
   .header__search {
     display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .header {
+    gap: 8px;
+    padding: 0 12px;
+  }
+
+  .header__menu {
+    display: grid;
+  }
+
+  .header__crumb {
+    display: none;
+  }
+
+  .header__title {
+    font-size: 15.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .header__actions {
+    margin-left: auto;
+    gap: 8px;
   }
 }
 </style>

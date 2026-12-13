@@ -63,4 +63,43 @@ defineProps({
   color: var(--text-3);
   white-space: nowrap;
 }
+
+/* 手机端：数值/标签占满剩余宽度，增量信息移到右上角，避免标签逐字换行 */
+@media (max-width: 720px) {
+  .stat {
+    position: relative;
+    gap: 10px;
+    padding: 12px 12px;
+    align-items: flex-start;
+  }
+
+  .stat__icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+  }
+
+  .stat__main {
+    flex: 1;
+    padding-top: 2px;
+  }
+
+  .stat__value {
+    font-size: 19px;
+  }
+
+  .stat__label {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .stat__delta {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    margin-left: 0;
+    align-self: auto;
+    font-size: 10.5px;
+  }
+}
 </style>

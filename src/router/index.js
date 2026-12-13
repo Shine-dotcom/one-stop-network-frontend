@@ -1,6 +1,7 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, createWebHashHistory } from 'vue-router'
 import BasicLayout from '@/layouts/BasicLayout.vue'
 import { useUserStore } from '@/stores/user'
+import { isNativePlatform } from '@/utils/platform'
 
 /**
  * 路由：六大栏目 + 新闻公告模块（已对接后端）+ 登录页
@@ -83,7 +84,7 @@ const routes = [
           title: '综测管理',
           icon: 'Trophy',
           requiresAuth: true,
-          roles: ['ROLE_ADMIN', 'ROLE_SUPER_ADMIN']
+          roles: ['ROLE_ADMIN', 'ROLE_SUPER_ADMIN', 'ROLE_COUNSELOR', 'ROLE_HEAD_TEACHER', 'ROLE_SCHOOL_LEADER']
         }
       },
       {
@@ -157,7 +158,8 @@ const routes = [
 ]
 
 const router = createRouter({
-  history: createWebHistory(),
+  // 安卓 App（Capacitor）内使用 hash 路由：WebView 本地资源无 SPA 回退，hash 最稳。
+  history: isNativePlatform() ? createWebHashHistory() : createWebHistory(),
   routes,
   scrollBehavior: () => ({ top: 0 })
 })

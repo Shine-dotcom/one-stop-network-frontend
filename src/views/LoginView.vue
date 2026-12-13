@@ -3,6 +3,7 @@ import { reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import LIcon from '@/components/LIcon.vue'
+import { isNativePlatform, getServerBase, setServerBase } from '@/utils/platform'
 
 const route = useRoute()
 const router = useRouter()
@@ -12,6 +13,17 @@ const form = reactive({ username: 'superadmin', password: '123456' })
 const loading = ref(false)
 const error = ref('')
 const frozenNotice = ref('')
+
+// 安卓 App：后端服务器地址可在此配置（浏览器环境走 vite 代理，无需配置）
+const isNative = isNativePlatform()
+const serverOpen = ref(false)
+const serverBase = ref(getServerBase())
+const serverInput = ref(getServerBase())
+const saveServer = () => {
+  serverBase.value = setServerBase(serverInput.value)
+  serverInput.value = serverBase.value
+  error.value = ''
+}
 
 const demoAccounts = [
   { username: 'superadmin', label: '超级管理员', desc: '全部权限 + 三级审核' },
@@ -95,6 +107,31 @@ const submit = async () => {
           {{ loading ? '登录中…' : '登录' }}
         </button>
       </form>
+
+      <!-- 安卓 App：服务器地址配置 -->
+      <div v-if="isNative" class="login__server">
+        <button type="button" class="login__server-toggle" @click="serverOpen = !serverOpen">
+          <LIcon name="Server" :size="14" />
+          <span class="login__server-addr">{{ serverBase }}</span>
+          <LIcon :name="serverOpen ? 'ChevronUp' : 'ChevronDown'" :size="14" />
+        </button>
+        <div v-if="serverOpen" class="login__server-panel">
+          <label class="login__field">
+            <LIcon name="Server" :size="16" />
+            <input
+              v-model="serverInput"
+              class="input"
+              placeholder="http://192.168.1.100:8080"
+              autocapitalize="off"
+              spellcheck="false"
+            />
+          </label>
+          <div class="login__server-actions">
+            <button type="button" class="btn btn--outline btn--sm" @click="saveServer">保存地址</button>
+            <small>填写后端服务地址（电脑局域网 IP:8080），手机需与电脑在同一网络</small>
+          </div>
+        </div>
+      </div>
 
       <div class="login__accounts">
         <p class="login__tip">演示账号（密码均为 123456，点击填入）</p>
@@ -259,5 +296,68 @@ const submit = async () => {
 .login__account small {
   font-size: 11.5px;
   color: var(--text-3);
+}
+
+/* 安卓 App：服务器地址配置 */
+.login__server {
+  width: 100%;
+  margin-top: 14px;
+}
+
+.login__server-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.login__server-toggle:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.login__server-addr {
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.login__server-panel {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.login__server-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.login__server-actions small {
+  font-size: 11.5px;
+  color: var(--text-3);
+  line-height: 1.4;
+}
+
+@media (max-width: 720px) {
+  .login {
+    padding: 16px;
+  }
+
+  .login__card {
+    padding: 28px 20px;
+  }
 }
 </style>

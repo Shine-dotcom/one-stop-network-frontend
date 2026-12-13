@@ -4,8 +4,10 @@ import AppSidebar from './AppSidebar.vue'
 import AppHeader from './AppHeader.vue'
 import LIcon from '@/components/LIcon.vue'
 import { useUserStore } from '@/stores/user'
+import { useAppStore } from '@/stores/app'
 
 const userStore = useUserStore()
+const appStore = useAppStore()
 
 // 站内通知挂在综测模块下：进入后台后拉一次，登录状态变化时同步刷新未读角标。
 const syncNotifications = () => {
@@ -17,6 +19,12 @@ watch(() => userStore.isLoggedIn, syncNotifications)
 
 <template>
   <div class="layout">
+    <!-- 移动端抽屉遮罩：点击收起侧栏 -->
+    <div
+      v-if="appStore.drawerOpen"
+      class="layout__mask"
+      @click="appStore.closeDrawer()"
+    ></div>
     <AppSidebar />
     <div class="layout__main">
       <AppHeader />
@@ -126,13 +134,35 @@ watch(() => userStore.isLoggedIn, syncNotifications)
   margin: 0 auto;
 }
 
+.layout__mask {
+  display: none;
+}
+
 @media (max-width: 720px) {
+  .layout__mask {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    background: rgba(15, 23, 42, 0.45);
+    animation: mask-in 0.18s ease;
+  }
+
   .frozen-banner {
     margin: 10px 14px 0;
   }
 
   .layout__content {
     padding: 16px 14px 32px;
+  }
+}
+
+@keyframes mask-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 </style>

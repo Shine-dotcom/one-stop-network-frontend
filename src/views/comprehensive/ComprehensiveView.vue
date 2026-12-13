@@ -416,4 +416,44 @@ onMounted(loadPeriods)
     grid-template-columns: 1fr;
   }
 }
+
+/* 手机端：状态横幅的徽标 / 按钮 / 周期选择改为换行排列，避免正文被挤成竖排 */
+@media (max-width: 720px) {
+  .notice {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px 10px;
+    padding: 12px 14px;
+  }
+
+  .notice__icon {
+    margin-top: 1px;
+  }
+
+  .notice p {
+    flex: 1 1 calc(100% - 34px);
+  }
+
+  .notice__select {
+    width: 100%;
+    max-width: none;
+  }
+
+  .alert {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .total {
+    padding: 18px 16px;
+  }
+
+  .total__value {
+    font-size: 38px;
+  }
+
+  .table-wrap {
+    padding: 6px 10px 12px;
+  }
+}
 </style>

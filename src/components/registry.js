@@ -104,6 +104,9 @@ export {
   Info,
   Crosshair,
   RefreshCw,
-  Package
+  Package,
+  Menu,
+  Server,
+  Pencil
 } from 'lucide-vue-next'
 

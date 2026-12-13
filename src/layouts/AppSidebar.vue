@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'
@@ -9,6 +9,21 @@ const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
 const userStore = useUserStore()
+
+// 移动端（≤720px，含安卓 App）：侧栏变抽屉，始终展开显示文字，路由切换后自动收起
+const mobileQuery = window.matchMedia('(max-width: 720px)')
+const isMobile = ref(mobileQuery.matches)
+const onMediaChange = (e) => {
+  isMobile.value = e.matches
+}
+onMounted(() => {
+  mobileQuery.addEventListener('change', onMediaChange)
+  watch(() => route.fullPath, () => appStore.closeDrawer())
+})
+onBeforeUnmount(() => mobileQuery.removeEventListener('change', onMediaChange))
+
+// 抽屉模式下忽略桌面端的"收起侧栏"状态
+const collapsed = computed(() => (isMobile.value ? false : appStore.sidebarCollapsed))
 
 const navGroups = computed(() => {
   const newsItems = [
@@ -43,13 +58,29 @@ const navGroups = computed(() => {
       label: '组织治理',
       items: [
         { to: '/manage', title: '管理空间', icon: 'ShieldCheck' },
-        ...(userStore.isAdmin ? [{ to: '/evaluation/manage', title: '综测管理', icon: 'Trophy' }] : [])
+        ...(userStore.canManageEvaluation
+          ? [{ to: '/evaluation/manage', title: '综测管理', icon: 'Trophy' }]
+          : [])
       ]
     }
   ]
 })
 
-const isActive = (item) => route.path === item.to || route.path.startsWith(item.to + '/')
+// 同一组内只高亮最具体的那一项：例如 /news/my 只亮「我的新闻」，
+// 不再让父级「新闻公告」(/news) 因前缀匹配一起高亮。
+const activeTo = computed(() => {
+  const path = route.path
+  let best = ''
+  for (const group of navGroups.value) {
+    for (const item of group.items) {
+      const hit = path === item.to || path.startsWith(item.to + '/')
+      if (hit && item.to.length > best.length) best = item.to
+    }
+  }
+  return best
+})
+
+const isActive = (item) => activeTo.value === item.to
 
 const onLogout = async () => {
   await userStore.logout()
@@ -58,7 +89,10 @@ const onLogout = async () => {
 </script>
 
 <template>
-  <aside class="sidebar" :class="{ 'sidebar--collapsed': appStore.sidebarCollapsed }">
+  <aside
+    class="sidebar"
+    :class="{ 'sidebar--collapsed': collapsed, 'sidebar--open': appStore.drawerOpen }"
+  >
     <!-- Logo -->
     <router-link to="/home" class="sidebar__logo" title="一站式学生社区">
       <span class="sidebar__logo-mark">
@@ -67,7 +101,7 @@ const onLogout = async () => {
           <circle cx="16" cy="10.5" r="3.2" fill="#fff" />
         </svg>
       </span>
-      <span v-show="!appStore.sidebarCollapsed" class="sidebar__logo-text">
+      <span v-show="!collapsed" class="sidebar__logo-text">
         一站式学生社区
         <small>ONE-STOP CAMPUS</small>
       </span>
@@ -76,7 +110,7 @@ const onLogout = async () => {
     <!-- 导航 -->
     <nav class="sidebar__nav">
       <div v-for="group in navGroups" :key="group.label" class="sidebar__group">
-        <p v-show="!appStore.sidebarCollapsed" class="sidebar__group-label">{{ group.label }}</p>
+        <p v-show="!collapsed" class="sidebar__group-label">{{ group.label }}</p>
         <router-link
           v-for="item in group.items"
           :key="item.to"
@@ -92,9 +126,9 @@ const onLogout = async () => {
               class="sidebar__dot"
             ></i>
           </span>
-          <span v-show="!appStore.sidebarCollapsed" class="sidebar__title">{{ item.title }}</span>
+          <span v-show="!collapsed" class="sidebar__title">{{ item.title }}</span>
           <span
-            v-if="item.badge === 'unread' && userStore.unreadCount > 0 && !appStore.sidebarCollapsed"
+            v-if="item.badge === 'unread' && userStore.unreadCount > 0 && !collapsed"
             class="sidebar__count"
           >{{ userStore.unreadCount }}</span>
         </router-link>
@@ -105,7 +139,7 @@ const onLogout = async () => {
     <div class="sidebar__footer">
       <div class="sidebar__user" :title="userStore.profile.name">
         <span class="sidebar__avatar">{{ userStore.profile.avatarText }}</span>
-        <span v-show="!appStore.sidebarCollapsed" class="sidebar__user-info">
+        <span v-show="!collapsed" class="sidebar__user-info">
           <b>{{ userStore.profile.name }}</b>
           <small>{{ userStore.user?.roleLabels?.[0] || '未登录' }}</small>
         </span>
@@ -114,7 +148,7 @@ const onLogout = async () => {
         <LIcon name="LogOut" :size="17" />
       </button>
       <button
-        class="sidebar__collapse"
+        class="sidebar__collapse sidebar__collapse--desktop"
         :title="appStore.sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
         @click="appStore.toggleSidebar()"
       >
@@ -346,5 +380,32 @@ const onLogout = async () => {
 
 .sidebar--collapsed .sidebar__footer {
   flex-direction: column;
+}
+
+/* 移动端 / 安卓 App：侧栏变为抽屉，保持与网页端一致的深色风格 */
+@media (max-width: 720px) {
+  .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 60;
+    width: min(78vw, 300px);
+    transform: translateX(-105%);
+    transition: transform 0.24s ease;
+  }
+
+  .sidebar.sidebar--open {
+    transform: translateX(0);
+    box-shadow: 4px 0 24px rgba(15, 23, 42, 0.28);
+  }
+
+  .sidebar--collapsed {
+    width: min(78vw, 300px);
+  }
+
+  .sidebar__collapse--desktop {
+    display: none;
+  }
 }
 </style>

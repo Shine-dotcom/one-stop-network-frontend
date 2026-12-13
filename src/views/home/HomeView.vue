@@ -196,6 +196,12 @@ const today = computed(() =>
   align-items: start;
 }
 
+/* 网格子项允许收缩：避免长标题（nowrap）把整张卡片撑出屏幕 */
+.columns > *,
+.stats > * {
+  min-width: 0;
+}
+
 .more {
   display: inline-flex;
   align-items: center;
