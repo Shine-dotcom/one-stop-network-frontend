@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getNews } from '@/api/news'
 import LIcon from '@/components/LIcon.vue'
+import { toPlainText } from '@/utils/plainText'
 
 const route = useRoute()
 const router = useRouter()
@@ -45,7 +46,7 @@ onMounted(async () => {
         <span>发布人：{{ news.publisherName || '—' }}</span>
         <span>发布时间：{{ news.publishTimeText || '—' }}</span>
       </div>
-      <p v-if="news.summary" class="detail__summary">{{ news.summary }}</p>
+      <p v-if="news.summary" class="detail__summary">{{ toPlainText(news.summary) }}</p>
       <div class="detail__content" v-html="news.content"></div>
 
       <div v-if="news.attachments && news.attachments.length" class="detail__attachments">

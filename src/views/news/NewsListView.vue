@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { listColumns, listNews } from '@/api/news'
 import LIcon from '@/components/LIcon.vue'
+import { excerpt } from '@/utils/plainText'
 
 const columns = ref([])
 const activeColumn = ref(null)
@@ -22,7 +23,11 @@ const loadNews = async () => {
   error.value = ''
   try {
     const page = await listNews({ columnId: activeColumn.value, page: 0, size: 50 })
-    items.value = page.content
+    // 正文是富文本 HTML，列表只展示纯文本摘要，避免把标签源码显示出来
+    items.value = page.content.map((item) => ({
+      ...item,
+      previewText: excerpt(item.summary || item.content, 120)
+    }))
   } catch (e) {
     error.value = e.message
   } finally {
@@ -92,7 +97,7 @@ onMounted(async () => {
             <span class="text-3 text-xs">{{ item.columnName }}</span>
           </div>
           <h3>{{ item.title }}</h3>
-          <p class="text-2 text-sm news__summary">{{ item.summary || item.content }}</p>
+          <p class="text-2 text-sm news__summary">{{ item.previewText }}</p>
         </div>
         <div class="news__item-side text-3 text-xs">
           <span>{{ item.publisherName }} 发布</span>

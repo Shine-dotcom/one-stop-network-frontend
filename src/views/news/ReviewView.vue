@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { claimNews, pendingReviews, reviewNews } from '@/api/news'
 import { useUserStore } from '@/stores/user'
 import LIcon from '@/components/LIcon.vue'
+import { toPlainText } from '@/utils/plainText'
 
 const userStore = useUserStore()
 const items = ref([])
@@ -107,7 +108,7 @@ onMounted(load)
             <span v-if="item.everRejected" class="badge badge--danger">曾被驳回</span>
           </div>
           <h3>{{ item.title }}</h3>
-          <p class="text-2 text-sm review__summary">{{ item.summary }}</p>
+          <p class="text-2 text-sm review__summary">{{ toPlainText(item.summary) }}</p>
           <p class="text-3 text-xs">作者：{{ item.authorName }} · 提交版本 v{{ item.version }}</p>
         </div>
         <div class="review__actions">

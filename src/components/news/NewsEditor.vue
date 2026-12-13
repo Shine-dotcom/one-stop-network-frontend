@@ -146,6 +146,34 @@ const syncActive = () => {
   refreshWordCount()
 }
 
+/**
+ * 工具栏点击守卫。
+ *
+ * 在画布上拖选文字时，撤销/重做等按钮会因为选区样式变化而由 disabled 变为可用，
+ * 浏览器会把 mouseup 产生的 click 派发到这些“刚刚解禁”的按钮上，于是选中文字的同时
+ * 悄悄执行了一次撤销——正文凭空少掉一个字，用户看到的就是“一选中文字就被撤销”。
+ * 这里要求 click 必须来自同一按钮上的 mousedown；键盘激活（detail === 0）直接放行。
+ */
+let menuPressedButton = null
+
+const onMenuMouseDown = (e) => {
+  menuPressedButton = e.target && e.target.closest ? e.target.closest('button') : null
+}
+
+const onMenuClickCapture = (e) => {
+  const button = e.target && e.target.closest ? e.target.closest('button') : null
+  if (!button || e.detail === 0) return
+  if (button !== menuPressedButton) {
+    e.preventDefault()
+    e.stopPropagation()
+    // 兜底：把焦点还给画布输入框，否则退格键会打到按钮上、删不掉字符。
+    // 注意不能调用 executeFocus()，那会重置画布里的选区/光标。
+    const textarea = hostRef.value && hostRef.value.querySelector('textarea')
+    if (textarea && document.activeElement !== textarea) textarea.focus({ preventScroll: true })
+  }
+  menuPressedButton = null
+}
+
 const buildEditor = (html) => {
   const host = hostRef.value
   if (!host) return
@@ -260,8 +288,11 @@ const run = (fn) => {
   syncActive()
 }
 
-const undo = () => run((c) => c.executeUndo())
-const redo = () => run((c) => c.executeRedo())
+// 撤销/重做用 is-disabled 类而不是原生 disabled：
+// 拖选文本会让这两个按钮在鼠标手势中途由不可用变可用，浏览器会把 mouseup 的 click
+// 甚至焦点派发到按钮上，结果既误触发撤销，又让画布输入框失去焦点（退格键失效）。
+const undo = () => active.value.undo && run((c) => c.executeUndo())
+const redo = () => active.value.redo && run((c) => c.executeRedo())
 const bold = () => run((c) => c.executeBold())
 const italic = () => run((c) => c.executeItalic())
 const underline = () => run((c) => c.executeUnderline())
@@ -350,12 +381,12 @@ defineExpose({ getHTML: exportHtml, focus: () => editor && editor.command.execut
 
 <template>
   <div class="ne">
-    <div class="ne__menu">
+    <div class="ne__menu" @mousedown.capture="onMenuMouseDown" @click.capture="onMenuClickCapture">
       <div class="ne__group">
-        <button class="ne__btn" title="撤销" :disabled="!active.undo" @click="undo">
+        <button class="ne__btn" :class="{ 'is-disabled': !active.undo }" :aria-disabled="!active.undo" title="撤销" @click="undo">
           <LIcon name="Undo2" :size="16" />
         </button>
-        <button class="ne__btn" title="重做" :disabled="!active.redo" @click="redo">
+        <button class="ne__btn" :class="{ 'is-disabled': !active.redo }" :aria-disabled="!active.redo" title="重做" @click="redo">
           <LIcon name="Redo2" :size="16" />
         </button>
       </div>
@@ -535,7 +566,8 @@ defineExpose({ getHTML: exportHtml, focus: () => editor && editor.command.execut
   color: #fff;
 }
 
-.ne__btn:disabled {
+.ne__btn:disabled,
+.ne__btn.is-disabled {
   opacity: 0.38;
   cursor: not-allowed;
 }
