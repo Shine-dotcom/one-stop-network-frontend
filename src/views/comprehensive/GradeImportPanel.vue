@@ -3,6 +3,7 @@ import { onMounted, reactive, ref } from 'vue'
 import LIcon from '@/components/LIcon.vue'
 import {
   confirmGradeImport,
+  createGradeImportManually,
   deleteGradeImport,
   getGradeImport,
   gradePrecheck,
@@ -46,6 +47,25 @@ const confirming = ref(false)
 const deleting = ref(false)
 const error = ref('')
 const notice = ref('')
+
+/** 手动录入：列顺序与下载模板完全一致（学号/姓名/课程代码/课程/学分/成绩/备注）。 */
+const MANUAL_COLUMNS = [
+  { key: 'studentNumber', label: '学号', placeholder: '如 2026001', required: true },
+  { key: 'studentName', label: '姓名', placeholder: '选填' },
+  { key: 'courseCode', label: '课程代码', placeholder: '选填' },
+  { key: 'courseName', label: '课程', placeholder: '如 高等数学', required: true },
+  { key: 'credit', label: '学分', placeholder: '如 4', required: true },
+  { key: 'score', label: '成绩', placeholder: '如 90 / 优秀', required: true },
+  { key: 'note', label: '备注', placeholder: '免修 / 缓考' }
+]
+const manualOpen = ref(false)
+const manualRows = ref([blankRow()])
+const manualPaste = ref('')
+const submittingManual = ref(false)
+
+function blankRow() {
+  return { studentNumber: '', studentName: '', courseCode: '', courseName: '', credit: '', score: '', note: '' }
+}
 
 const statusMeta = (status) => STATUS[status] || { label: status || '—', cls: 'badge--info' }
 const formatDateTime = (value) => {
@@ -176,6 +196,74 @@ async function upload() {
   }
 }
 
+function addManualRow() {
+  manualRows.value.push(blankRow())
+}
+
+function removeManualRow(index) {
+  manualRows.value.splice(index, 1)
+  if (!manualRows.value.length) manualRows.value.push(blankRow())
+}
+
+function clearManualRows() {
+  manualRows.value = [blankRow()]
+  manualPaste.value = ''
+}
+
+/** 把从 Excel 复制的内容按制表符/逗号拆成行；首行若像表头则自动跳过。 */
+function fillManualFromPaste() {
+  const text = (manualPaste.value || '').trim()
+  if (!text) return (error.value = '请先粘贴要导入的成绩数据')
+  const lines = text.split(/\r?\n/).filter((line) => line.trim())
+  const rows = []
+  for (const line of lines) {
+    const cells = (line.includes('\t') ? line.split('\t') : line.split(/[,，]/)).map((cell) => cell.trim())
+    if (!cells.some(Boolean)) continue
+    if (cells[0].includes('学号') && cells.some((cell) => cell.includes('课程') || cell.includes('成绩'))) continue
+    const row = blankRow()
+    MANUAL_COLUMNS.forEach((column, index) => {
+      row[column.key] = cells[index] ?? ''
+    })
+    rows.push(row)
+  }
+  if (!rows.length) return (error.value = '没有识别到可导入的数据行，请确认复制范围包含数据行')
+  manualRows.value = rows
+  manualPaste.value = ''
+  error.value = ''
+  notice.value = `已从粘贴内容填入 ${rows.length} 行，请核对后提交解析`
+}
+
+async function submitManual() {
+  if (submittingManual.value) return
+  const academicYear = form.academicYear.trim()
+  if (!academicYear) return (error.value = '请填写学年')
+  if (!form.className) return (error.value = '请选择班级')
+  const rows = manualRows.value
+    .map((row) =>
+      Object.fromEntries(MANUAL_COLUMNS.map((column) => [column.key, (row[column.key] || '').trim()]))
+    )
+    .filter((row) => Object.values(row).some(Boolean))
+  if (!rows.length) return (error.value = '请至少填写一条成绩')
+  submittingManual.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    detail.value = await createGradeImportManually({
+      academicYear,
+      className: form.className,
+      term: form.term,
+      rows
+    })
+    notice.value = '手动录入的成绩已解析，请核对明细后确认导入'
+    manualRows.value = [blankRow()]
+    await Promise.all([loadImports(), loadPrecheck()])
+  } catch (e) {
+    error.value = e.message || '手动录入成绩失败'
+  } finally {
+    submittingManual.value = false
+  }
+}
+
 async function openDetail(item) {
   error.value = ''
   try {
@@ -244,7 +332,7 @@ function createPeriod() {
         <h3><LIcon name="FileText" :size="18" /> 成绩导入与绩点计算</h3>
         <p class="text-3 text-sm">
           建议先于申报周期完成：上传班级成绩 Excel（支持教务系统导出的班级成绩单，或标准模板），
-          系统按学分加权计算平均分、平均绩点与综测智育折算分；确认后再创建申报周期。
+          或在下方「手动录入成绩」逐行填写 / 整块粘贴；系统按学分加权计算平均分、平均绩点与综测智育折算分；确认后再创建申报周期。
           成绩只作为基础数据，不直接替代人工审核。
         </p>
       </div>
@@ -314,6 +402,63 @@ function createPeriod() {
         <LIcon name="TriangleAlert" :size="14" />
         该学年班级还没有确认过的成绩批次；建议先导入并确认，再创建申报周期。
       </p>
+    </section>
+
+    <section class="card">
+      <header class="card__header">
+        <h3 class="card__title"><LIcon name="Pencil" :size="17" /> 手动录入成绩</h3>
+        <div class="grade__actions">
+          <span class="text-3 text-xs">列顺序与模板一致 · 最多 5000 行</span>
+          <button class="btn btn--outline btn--sm" @click="manualOpen = !manualOpen">
+            {{ manualOpen ? '收起' : '展开录入' }}
+          </button>
+        </div>
+      </header>
+      <div v-if="manualOpen" class="card__body">
+        <div class="grade__manual-tools">
+          <textarea
+            v-model="manualPaste"
+            class="input grade__paste"
+            rows="3"
+            placeholder="可从 Excel 复制整块数据后粘贴到这里（列顺序：学号 / 姓名 / 课程代码 / 课程 / 学分 / 成绩 / 备注，制表符或逗号分隔）"
+          ></textarea>
+          <div class="grade__manual-btns">
+            <button class="btn btn--outline btn--sm" @click="fillManualFromPaste">填入表格</button>
+            <button class="btn btn--ghost btn--sm" @click="clearManualRows">清空</button>
+            <button class="btn btn--ghost btn--sm" @click="addManualRow">＋ 添加一行</button>
+          </div>
+        </div>
+        <div class="grade__table-wrap grade__manual-wrap">
+          <table class="table grade__manual-table">
+            <thead>
+              <tr>
+                <th v-for="column in MANUAL_COLUMNS" :key="column.key">
+                  {{ column.label }}<em v-if="column.required">*</em>
+                </th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, index) in manualRows" :key="index">
+                <td v-for="column in MANUAL_COLUMNS" :key="column.key">
+                  <input v-model="row[column.key]" class="input grade__cell" :placeholder="column.placeholder" />
+                </td>
+                <td>
+                  <button class="btn btn--ghost btn--sm grade__danger" @click="removeManualRow(index)">删除</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="grade__form-actions grade__manual-actions">
+          <span class="text-3 text-xs">
+            {{ manualRows.length }} 行 · 空行自动忽略；五级制与免修/缓考按政策换算
+          </span>
+          <button class="btn btn--primary btn--sm" :disabled="submittingManual" @click="submitManual">
+            {{ submittingManual ? '提交中…' : '提交并解析' }}
+          </button>
+        </div>
+      </div>
     </section>
 
     <section v-if="preview" class="card">
@@ -526,6 +671,16 @@ function createPeriod() {
 .grade__danger { color: var(--danger); }
 .grade__preview-errors { margin-top: 8px; }
 .grade__field .input[type='file'] { padding: 6px 8px; }
+.grade__manual-tools { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.grade__paste { font-size: 12.5px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.grade__manual-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.grade__manual-wrap { max-height: 360px; }
+.grade__manual-table { table-layout: fixed; min-width: 880px; }
+.grade__manual-table th,
+.grade__manual-table td { padding: 5px 6px; }
+.grade__manual-table th em { color: var(--danger); font-style: normal; margin-left: 2px; }
+.grade__cell { width: 100%; min-width: 0; padding: 5px 7px; font-size: 12.5px; }
+.grade__manual-actions { justify-content: space-between; margin-top: 10px; }
 @media (max-width: 900px) {
   .grade__form { grid-template-columns: 1fr 1fr; }
   .grade__metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }

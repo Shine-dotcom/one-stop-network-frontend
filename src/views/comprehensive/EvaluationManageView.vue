@@ -4,10 +4,12 @@
  * 四个分区：申报周期 / 师生档案 / 申报审核 / 计算任务。
  * 所有数据来自 @/api/evaluation 真实接口，无 mock。
  */
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import LIcon from '@/components/LIcon.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import { saveBlob } from '@/utils/download'
+import { useUserStore } from '@/stores/user'
 import GradeImportPanel from './GradeImportPanel.vue'
 import StudentRosterPanel from './StudentRosterPanel.vue'
 import TeacherProfilePanel from './TeacherProfilePanel.vue'
@@ -61,6 +63,8 @@ import {
   updateStudentManually,
   updateStudentRole,
   updateTeacherManually,
+  updateTeacherRoles,
+  pushSubmission,
   updateWatermarkStyle,
   unfreezeStudent,
   withdrawSubmissionReview
@@ -178,12 +182,23 @@ onBeforeUnmount(() => {
 })
 
 /* ---------------- Tab ---------------- */
+const userStore = useUserStore()
+/** 管理员/超管：看全部功能区。 */
+const isAdmin = computed(() => userStore.isAdmin)
+/** 辅导员：综测业务 + 学生角色调整。 */
+const isCounselor = computed(() => userStore.isCounselor)
+/** 班主任：只看绑定班级的成绩、周期与申报审核。 */
+const isHeadTeacher = computed(() => userStore.isHeadTeacher)
+/** 校领导：全校周期与申报，但申报只处理被推送的条目。 */
+const isSchoolLeader = computed(() => userStore.isSchoolLeader)
+/** 能看学生档案（含角色调整）：管理员与辅导员。 */
+const canViewStudents = computed(() => isAdmin.value || isCounselor.value)
+
 const tab = ref('grades')
 const gradePanelKey = ref(0)
-const tabs = [
+const ALL_TABS = [
   { key: 'grades', label: '成绩导入', icon: 'FileText' },
   { key: 'periods', label: '申报周期', icon: 'CalendarDays' },
-  { key: 'roster', label: '学生导入', icon: 'Upload' },
   { key: 'students', label: '师生档案', icon: 'GraduationCap' },
   { key: 'submissions', label: '申报审核', icon: 'ClipboardList' },
   { key: 'calc', label: '计算任务', icon: 'BarChart3' },
@@ -191,16 +206,49 @@ const tabs = [
   { key: 'audit', label: '审计日志', icon: 'History' }
 ]
 
+/** 非管理员可见的分区：按角色取并集，与后端权限矩阵一致。 */
+const allowedTabs = computed(() => {
+  if (isAdmin.value) return ALL_TABS
+  const keys = new Set()
+  if (isCounselor.value) {
+    ;['grades', 'periods', 'students', 'submissions'].forEach((key) => keys.add(key))
+  }
+  if (isHeadTeacher.value) {
+    ;['grades', 'periods', 'submissions'].forEach((key) => keys.add(key))
+  }
+  if (isSchoolLeader.value) {
+    ;['periods', 'submissions'].forEach((key) => keys.add(key))
+  }
+  return ALL_TABS.filter((item) => keys.has(item.key))
+})
+const tabs = computed(() => allowedTabs.value)
+
 /* ---------------- 分区深链：/evaluation/manage?tab=submissions ---------------- */
 const route = useRoute()
 const router = useRouter()
-const TAB_KEYS = new Set(tabs.map((item) => item.key))
+const TAB_KEYS = new Set(ALL_TABS.map((item) => item.key))
 const DEFAULT_TAB = 'grades'
 
 const tabFromQuery = () => {
   const raw = route.query.tab
   const key = Array.isArray(raw) ? raw[0] : raw
+  // 旧深链 ?tab=roster（原“学生导入”独立分区）已并入师生档案：落到学生档案并展开导入面板。
+  if (key === 'roster') return 'students'
   return TAB_KEYS.has(key) ? key : ''
+}
+
+/** 旧书签 / 工作台卡片仍指向 ?tab=roster，进入后自动展开学生批量导入。 */
+const isLegacyRosterLink = () => {
+  const raw = route.query.tab
+  return (Array.isArray(raw) ? raw[0] : raw) === 'roster'
+}
+
+/** 师生档案二级分区深链：?tab=students&kind=teachers。 */
+const ARCHIVE_KINDS = ['students', 'teachers']
+const archiveKindFromQuery = () => {
+  const raw = route.query.kind
+  const key = Array.isArray(raw) ? raw[0] : raw
+  return ARCHIVE_KINDS.includes(key) ? key : 'students'
 }
 
 /** 把当前分区写回地址栏，刷新 / 分享后仍停在同一个分区。 */
@@ -208,8 +256,12 @@ const syncTabQuery = (key) => {
   const nextQuery = { ...route.query }
   if (key === DEFAULT_TAB) delete nextQuery.tab
   else nextQuery.tab = key
-  const current = Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab
-  if ((current || '') === (nextQuery.tab || '')) return
+  // 二级分区参数只属于师生档案，切到其他分区时清掉，避免深链残留。
+  if (key !== 'students') delete nextQuery.kind
+  const currentTab = Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab
+  const sameTab = (currentTab || '') === (nextQuery.tab || '')
+  const sameKind = (route.query.kind === undefined) === (nextQuery.kind === undefined)
+  if (sameTab && sameKind) return
   router.replace({ query: nextQuery })
 }
 
@@ -248,6 +300,29 @@ const periodForm = reactive({
   reminderHours: '',
   openNow: true
 })
+
+const periodClassesLoading = ref(false)
+const periodClassOptions = ref([])
+
+/** 班级下拉选项：学生档案中出现的班级，并保证当前选中值始终可选。 */
+const periodClassSelectOptions = computed(() => {
+  const list = periodClassOptions.value || []
+  const current = String(periodForm.className || '').trim()
+  if (current && !list.includes(current)) return [current, ...list]
+  return list
+})
+
+const loadPeriodClassOptions = async () => {
+  if (periodClassesLoading.value) return
+  periodClassesLoading.value = true
+  try {
+    periodClassOptions.value = (await listPeriodClasses()) || []
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    periodClassesLoading.value = false
+  }
+}
 
 const extendModal = ref(false)
 const extendSubmitting = ref(false)
@@ -309,6 +384,7 @@ const openPeriodModal = (period = null) => {
   periodForm.reminderHours = period?.reminderHours ?? ''
   periodForm.openNow = period ? false : true
   periodModal.value = true
+  loadPeriodClassOptions()
 }
 
 const submitPeriod = async () => {
@@ -515,6 +591,7 @@ const teacherReloadKey = ref(0)
 const teachers = ref([])
 const teachersLoading = ref(false)
 const teacherPanelRef = ref(null)
+const studentImportRef = ref(null)
 
 const students = ref([])
 const studentsLoading = ref(false)
@@ -591,12 +668,96 @@ const loadTeachers = async () => {
 }
 
 const switchArchiveKind = (kind) => {
+  // 教师档案与名单导入仅管理员可看，辅导员固定停在学生档案（只调整学生角色）。
+  if (!isAdmin.value && kind !== 'students') return
   archiveKind.value = kind
   if (kind === 'teachers') loadTeachers()
   else loadStudents()
+  syncKindQuery(kind)
+}
+
+/** 二级分区写回地址栏：教师档案可直接分享 ?tab=students&kind=teachers。 */
+const syncKindQuery = (kind) => {
+  const nextQuery = { ...route.query }
+  if (kind === 'teachers') nextQuery.kind = 'teachers'
+  else delete nextQuery.kind
+  const current = Array.isArray(route.query.kind) ? route.query.kind[0] : route.query.kind
+  if ((current || '') === (nextQuery.kind || '')) return
+  router.replace({ query: nextQuery })
 }
 const openTeacherForm = (teacher = null) => teacherPanelRef.value?.openForm(teacher)
 const toggleTeacher = (teacher) => teacherPanelRef.value?.toggleActive(teacher)
+
+/** 批量导入入口：学生 / 教师面板都内嵌在师生档案里，按钮只负责展开并定位。 */
+const openStudentImport = () => {
+  archiveKind.value = 'students'
+  syncKindQuery('students')
+  nextTick(() => studentImportRef.value?.expand())
+}
+const openTeacherImport = () => {
+  archiveKind.value = 'teachers'
+  syncKindQuery('teachers')
+  loadTeachers()
+  nextTick(() => teacherPanelRef.value?.openImport())
+}
+const onStudentImportChanged = async () => {
+  await loadStudents()
+}
+
+/** 教师角色（可叠加）：普通老师是基础身份，不需要单独勾选；班主任必须绑定班级。 */
+const TEACHER_ROLE_OPTIONS = [
+  { code: 'COUNSELOR', label: '辅导员', hint: '综测业务全流程（不含名单导入、审计日志）' },
+  { code: 'HEAD_TEACHER', label: '班主任', hint: '仅限所绑定班级的成绩、周期、审核与导出' },
+  { code: 'SCHOOL_LEADER', label: '校领导', hint: '全校周期与导出；申报只处理被推送的条目' }
+]
+const teacherRoleModal = ref(null)
+
+/** 班主任可选班级：来自学生名单字典（学院 → 专业 → 班级）。 */
+const allClassOptions = computed(() => {
+  const out = []
+  for (const college of studentDict.value.colleges || []) {
+    for (const major of college.majors || []) {
+      for (const className of major.classes || []) out.push(className)
+    }
+  }
+  return [...new Set(out)]
+})
+
+async function openTeacherRoleModal(teacher) {
+  if (!studentDict.value.colleges?.length) await loadStudentDictionary()
+  const roles = (teacher.roles || []).filter((code) => code !== 'TEACHER')
+  teacherRoleModal.value = {
+    teacher,
+    roles,
+    classNames: [...(teacher.classNames || [])],
+    reason: '',
+    saving: false
+  }
+}
+
+async function submitTeacherRoles() {
+  const modal = teacherRoleModal.value
+  if (!modal || modal.saving) return
+  if (modal.roles.includes('HEAD_TEACHER') && !modal.classNames.length) {
+    return notify('error', '勾选「班主任」时必须至少选择一个所带班级')
+  }
+  modal.saving = true
+  try {
+    const updated = await updateTeacherRoles(
+      modal.teacher.id,
+      ['TEACHER', ...modal.roles],
+      modal.roles.includes('HEAD_TEACHER') ? modal.classNames : [],
+      modal.reason.trim()
+    )
+    Object.assign(modal.teacher, updated)
+    teacherRoleModal.value = null
+    notify('success', `已更新「${updated.name}」的角色`)
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    if (teacherRoleModal.value) teacherRoleModal.value.saving = false
+  }
+}
 
 /** 把账号重置为初始密码 123456，下次登录强制修改。 */
 const resetPassword = async (kind, item) => {
@@ -858,17 +1019,6 @@ const openExportModal = async () => {
   }
 }
 
-const saveBlob = (blob, filename) => {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  URL.revokeObjectURL(url)
-}
-
 const downloadResult = async () => {
   if (!exportResult.value) return
   exporting.value = true
@@ -949,6 +1099,38 @@ const toggleReasonCode = (code) => {
   const index = reviewForm.codes.indexOf(code)
   if (index >= 0) reviewForm.codes.splice(index, 1)
   else reviewForm.codes.push(code)
+}
+
+/* ---------------- 推送审核 ---------------- */
+/**
+ * 任课老师可以自己审核，也可以把材料推送（转办）给辅导员或校领导。
+ * 校领导的申报列表只显示推送给校领导的条目，避免全校待办压垮校领导。
+ */
+const pushModal = ref(null)
+
+const openPushModal = (item) => {
+  pushModal.value = {
+    item,
+    target: item.pushedTo === 'SCHOOL_LEADER' ? 'SCHOOL_LEADER' : 'COUNSELOR',
+    reason: item.pushReason || '',
+    saving: false
+  }
+}
+
+const submitPush = async () => {
+  const modal = pushModal.value
+  if (!modal || modal.saving) return
+  modal.saving = true
+  try {
+    const updated = await pushSubmission(modal.item.id, modal.target, modal.reason.trim())
+    Object.assign(modal.item, updated)
+    pushModal.value = null
+    notify('success', `已推送给${modal.target === 'SCHOOL_LEADER' ? '校领导' : '辅导员'}，对方可在申报审核里处理`)
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    if (pushModal.value) pushModal.value.saving = false
+  }
 }
 
 const openReview = async (kind, item) => {
@@ -1634,10 +1816,11 @@ const withdrawReview = async (item) => {
    ======================================================== */
 const loadTab = (key) => {
   if (key === 'grades') return
-  if (key === 'roster') return
   if (key === 'periods') loadPeriods()
-  else if (key === 'students') loadStudents()
-  else if (key === 'submissions') openSubmissionsTab()
+  else if (key === 'students') {
+    if (archiveKind.value === 'teachers') loadTeachers()
+    else loadStudents()
+  } else if (key === 'submissions') openSubmissionsTab()
   else if (key === 'watermark') loadWatermark()
   else if (key === 'audit') openAudit()
   else {
@@ -1647,16 +1830,20 @@ const loadTab = (key) => {
 }
 
 const switchTab = (key) => {
-  tab.value = key
-  syncTabQuery(key)
-  loadTab(key)
+  // 深链可能带管理员专属分区（audit 等）：当前角色不可见时退回默认分区。
+  const allowed = tabs.value.some((item) => item.key === key) ? key : DEFAULT_TAB
+  tab.value = allowed
+  syncTabQuery(allowed)
+  loadTab(allowed)
 }
 
 const refreshCurrent = () => {
   if (tab.value === 'grades') gradePanelKey.value += 1
   else if (tab.value === 'periods') loadPeriods()
-  else if (tab.value === 'students') loadStudents()
-  else if (tab.value === 'submissions') loadSubmissions()
+  else if (tab.value === 'students') {
+    if (archiveKind.value === 'teachers') loadTeachers()
+    else loadStudents()
+  } else if (tab.value === 'submissions') loadSubmissions()
   else if (tab.value === 'watermark') loadWatermark()
   else if (tab.value === 'audit') openAudit()
   else {
@@ -1684,10 +1871,25 @@ const loadRejectionReasons = async () => {
   }
 }
 
+/**
+ * 旧 ?tab=roster 深链（原“学生导入”独立分区）：落到师生档案 · 学生档案并展开导入面板，
+ * 同时把地址栏归一到 ?tab=students，避免刷新后反复走兼容逻辑。
+ */
+const consumeLegacyRosterLink = () => {
+  if (!isLegacyRosterLink() || !isAdmin.value) return
+  const nextQuery = { ...route.query, tab: 'students' }
+  delete nextQuery.kind
+  router.replace({ query: nextQuery })
+  nextTick(openStudentImport)
+}
+
 onMounted(() => {
   const initial = tabFromQuery()
-  if (initial) tab.value = initial
+  if (initial) tab.value = tabs.value.some((item) => item.key === initial) ? initial : DEFAULT_TAB
+  const initialKind = archiveKindFromQuery()
+  if (isAdmin.value && initialKind === 'teachers') archiveKind.value = 'teachers'
   loadPeriods()
+  if (archiveKind.value === 'teachers') loadTeachers()
   loadStudents()
   loadNotifications()
   loadRejectionReasons()
@@ -1695,6 +1897,7 @@ onMounted(() => {
   else if (tab.value === 'watermark') loadWatermark()
   else if (tab.value === 'audit') openAudit()
   else if (tab.value === 'calc') initCalc()
+  consumeLegacyRosterLink()
 })
 
 /** 管理空间等工作台深链跳进来时，跟随 ?tab= 切换分区。 */
@@ -1704,6 +1907,17 @@ watch(
     if (route.name !== 'evaluation-manage') return
     const key = tabFromQuery() || DEFAULT_TAB
     if (key !== tab.value) switchTab(key)
+    consumeLegacyRosterLink()
+  }
+)
+
+/** 二级分区深链：?kind=teachers 直接落到教师档案。 */
+watch(
+  () => route.query.kind,
+  () => {
+    if (route.name !== 'evaluation-manage') return
+    const kind = archiveKindFromQuery()
+    if (isAdmin.value && kind !== archiveKind.value) switchArchiveKind(kind)
   }
 )
 </script>
@@ -1713,7 +1927,15 @@ watch(
     <div class="eval__head">
       <div>
         <h2>综测管理</h2>
-        <p class="text-3 text-sm">成绩导入、申报周期、师生档案、申报审核与计算任务统一管理（管理员）</p>
+        <p class="text-3 text-sm">
+          {{ isAdmin
+            ? '成绩导入、申报周期、师生档案（学生 / 教师名单批量导入）、申报审核与计算任务统一管理（管理员）'
+            : isCounselor
+              ? '成绩导入、申报周期、学生角色与申报审核（辅导员）'
+              : isHeadTeacher
+                ? '仅限本人所带班级：成绩导入、申报周期与申报审核（班主任）'
+                : '全校申报周期与推送审核（校领导）' }}
+        </p>
       </div>
       <button class="btn btn--outline btn--sm" @click="refreshCurrent">刷新当前分区</button>
     </div>
@@ -1869,12 +2091,9 @@ watch(
       </div>
     </section>
 
-    <!-- ================= 1.5 学生名单批量导入（仅管理员） ================= -->
-    <StudentRosterPanel v-if="tab === 'roster'" />
-
-    <!-- ================= 2. 师生档案（学生 + 教师） ================= -->
+    <!-- ================= 2. 师生档案（学生 + 教师，含名单批量导入） ================= -->
     <section v-if="tab === 'students'" class="eval__archive-bar">
-      <div class="segmented eval__sub-tabs">
+      <div v-if="isAdmin" class="segmented eval__sub-tabs">
         <button
           v-for="item in [{ key: 'students', label: '学生档案' }, { key: 'teachers', label: '教师档案' }]"
           :key="item.key"
@@ -1887,24 +2106,29 @@ watch(
         </button>
       </div>
       <span class="text-3 text-xs">
-        {{ archiveKind === 'students'
-          ? `在册学生 ${students.length} 人 · 导入或手动新增后自动创建账号与默认角色`
-          : `教师 ${teachers.length} 人 · 账号=工号，角色为普通老师` }}
+        {{ !isAdmin
+          ? `学生 ${students.length} 人 · ${isCounselor ? '可在这里调整学生角色权限等级' : '仅可查看'}`
+          : archiveKind === 'students'
+            ? `在册学生 ${students.length} 人 · 导入或手动新增后自动创建账号与默认角色`
+            : `教师 ${teachers.length} 人 · 角色可叠加：辅导员 / 班主任（绑定班级）/ 校领导` }}
       </span>
     </section>
 
     <TeacherProfilePanel
-      v-if="tab === 'students' && archiveKind === 'teachers'"
+      v-if="isAdmin && tab === 'students' && archiveKind === 'teachers'"
       ref="teacherPanelRef"
       :reload-key="teacherReloadKey"
       @changed="onTeacherChanged"
     />
 
-    <section v-if="tab === 'students' && archiveKind === 'teachers'" class="card">
+    <section v-if="isAdmin && tab === 'students' && archiveKind === 'teachers'" class="card">
       <header class="card__header">
         <h3 class="card__title"><LIcon name="Contact" :size="17" /> 教师列表</h3>
         <div class="eval__actions">
           <button class="btn btn--outline btn--sm" @click="loadTeachers">刷新</button>
+          <button class="btn btn--outline btn--sm" @click="openTeacherImport()">
+            <LIcon name="Upload" :size="15" /> 批量导入
+          </button>
           <button class="btn btn--primary btn--sm" @click="openTeacherForm()">
             <LIcon name="Plus" :size="15" /> 手动新增教师
           </button>
@@ -1919,7 +2143,7 @@ watch(
           <thead>
             <tr>
               <th>工号</th><th>姓名</th><th>性别</th><th>学院</th><th>职称</th><th>职务</th>
-              <th>联系电话</th><th>邮箱</th><th>状态</th><th>操作</th>
+              <th>角色</th><th>联系电话</th><th>邮箱</th><th>状态</th><th>操作</th>
             </tr>
           </thead>
           <tbody>
@@ -1930,6 +2154,19 @@ watch(
               <td class="text-xs">{{ teacher.college || '—' }}</td>
               <td>{{ teacher.title || '—' }}</td>
               <td>{{ teacher.position || '—' }}</td>
+              <td>
+                <div class="eval__role-tags">
+                  <span
+                    v-for="label in (teacher.roleLabels || ['普通老师'])"
+                    :key="label"
+                    class="badge"
+                    :class="label === '普通老师' ? 'badge--info' : 'badge--primary'"
+                  >{{ label }}</span>
+                </div>
+                <div v-if="teacher.classNames && teacher.classNames.length" class="text-3 text-xs">
+                  班级：{{ teacher.classNames.join('、') }}
+                </div>
+              </td>
               <td class="text-xs">{{ teacher.phone || '—' }}</td>
               <td class="text-xs">{{ teacher.email || '—' }}</td>
               <td>
@@ -1941,6 +2178,9 @@ watch(
                 <div class="eval__actions">
                   <button class="btn btn--outline btn--sm" :disabled="!teacher.canEdit" @click="openTeacherForm(teacher)">
                     <LIcon name="SquarePen" :size="14" /> 编辑
+                  </button>
+                  <button class="btn btn--ghost btn--sm" title="调整辅导员/班主任/校领导角色并绑定班级" @click="openTeacherRoleModal(teacher)">
+                    <LIcon name="ShieldCheck" :size="14" /> 角色
                   </button>
                   <button
                     class="btn btn--ghost btn--sm"
@@ -1960,15 +2200,22 @@ watch(
       </div>
     </section>
 
-    <section v-if="tab === 'students' && archiveKind === 'students'" class="card">
+    <!-- 学生名单批量导入：直接内嵌在师生档案 · 学生档案里，不再单独占一个顶层分区 -->
+    <StudentRosterPanel
+      v-if="isAdmin && tab === 'students' && archiveKind === 'students'"
+      ref="studentImportRef"
+      @changed="onStudentImportChanged"
+    />
+
+    <section v-if="tab === 'students' && archiveKind === 'students' && canViewStudents" class="card">
       <header class="card__header">
         <h3 class="card__title"><LIcon name="GraduationCap" :size="17" /> 学生档案</h3>
         <div class="eval__actions">
           <button class="btn btn--outline btn--sm" @click="loadStudents">刷新</button>
-          <button class="btn btn--primary btn--sm" @click="openStudentModal()">
+          <button v-if="isAdmin" class="btn btn--primary btn--sm" @click="openStudentModal()">
             <LIcon name="Plus" :size="15" /> 手动新增学生
           </button>
-          <button class="btn btn--outline btn--sm" @click="switchTab('roster')">
+          <button v-if="isAdmin" class="btn btn--outline btn--sm" @click="openStudentImport()">
             <LIcon name="Upload" :size="15" /> 批量导入
           </button>
         </div>
@@ -2028,33 +2275,35 @@ watch(
               </td>
               <td>
                 <div class="eval__actions">
-                  <button
-                    class="btn btn--outline btn--sm"
-                    :disabled="student.graduatedFrozen"
-                    :title="student.graduatedFrozen ? '冻结学生档案不可编辑，请先解冻' : '编辑学生档案'"
-                    @click="openStudentModal(student)"
-                  >
-                    <LIcon name="SquarePen" :size="14" /> 编辑
-                  </button>
-                  <button
-                    v-if="!student.graduatedFrozen"
-                    class="btn btn--outline btn--sm eval__danger"
-                    title="毕业冻结：立即停用申报入口"
-                    @click="openFreezeModal(student, 'freeze')"
-                  >
-                    <LIcon name="Lock" :size="14" /> 冻结
-                  </button>
-                  <button
-                    v-else
-                    class="btn btn--primary btn--sm"
-                    title="手动解冻：延期毕业、复学等，需填写原因"
-                    @click="openFreezeModal(student, 'unfreeze')"
-                  >
-                    <LIcon name="KeyRound" :size="14" /> 解冻
-                  </button>
-                  <button class="btn btn--ghost btn--sm" title="查看冻结/解冻审计记录" @click="openFreezeLogs(student)">
-                    <LIcon name="History" :size="14" /> 冻结记录
-                  </button>
+                  <template v-if="isAdmin">
+                    <button
+                      class="btn btn--outline btn--sm"
+                      :disabled="student.graduatedFrozen"
+                      :title="student.graduatedFrozen ? '冻结学生档案不可编辑，请先解冻' : '编辑学生档案'"
+                      @click="openStudentModal(student)"
+                    >
+                      <LIcon name="SquarePen" :size="14" /> 编辑
+                    </button>
+                    <button
+                      v-if="!student.graduatedFrozen"
+                      class="btn btn--outline btn--sm eval__danger"
+                      title="毕业冻结：立即停用申报入口"
+                      @click="openFreezeModal(student, 'freeze')"
+                    >
+                      <LIcon name="Lock" :size="14" /> 冻结
+                    </button>
+                    <button
+                      v-else
+                      class="btn btn--primary btn--sm"
+                      title="手动解冻：延期毕业、复学等，需填写原因"
+                      @click="openFreezeModal(student, 'unfreeze')"
+                    >
+                      <LIcon name="KeyRound" :size="14" /> 解冻
+                    </button>
+                    <button class="btn btn--ghost btn--sm" title="查看冻结/解冻审计记录" @click="openFreezeLogs(student)">
+                      <LIcon name="History" :size="14" /> 冻结记录
+                    </button>
+                  </template>
                   <button
                     v-if="studentRoles[student.id]?.canEdit !== false"
                     class="btn btn--ghost btn--sm"
@@ -2063,7 +2312,7 @@ watch(
                   >
                     <LIcon name="ShieldCheck" :size="14" /> 角色
                   </button>
-                  <button class="btn btn--ghost btn--sm" title="重置为初始密码 123456" @click="resetPassword('student', student)">
+                  <button v-if="isAdmin" class="btn btn--ghost btn--sm" title="重置为初始密码 123456" @click="resetPassword('student', student)">
                     <LIcon name="KeyRound" :size="14" /> 重置密码
                   </button>
                 </div>
@@ -2076,6 +2325,9 @@ watch(
 
     <!-- ================= 3. 申报审核 ================= -->
     <section v-if="tab === 'submissions'" class="card">
+      <p v-if="isSchoolLeader && !isAdmin && !isCounselor" class="text-3 text-xs" style="margin-bottom: 8px">
+        校领导只看到被老师/辅导员/班主任推送的申报；需要全量数据请让对应老师推送或使用申报清单导出。
+      </p>
       <header class="card__header">
         <h3 class="card__title"><LIcon name="ClipboardList" :size="17" /> 申报审核</h3>
         <div class="eval__actions">
@@ -2163,6 +2415,9 @@ watch(
                 <span class="badge" :class="reviewStatusOf(item.status).cls">
                   {{ reviewStatusOf(item.status).label }}
                 </span>
+                <span v-if="item.pushedTo" class="badge badge--warning" :title="`推送人：${item.pushedByName || '—'}`">
+                  已推送{{ item.pushedTo === 'SCHOOL_LEADER' ? '校领导' : '辅导员' }}
+                </span>
                 <span v-if="item.status === 'DUPLICATE' && item.duplicateOfId" class="text-3 text-xs eval__retained">
                   保留 #{{ item.duplicateOfId }}
                 </span>
@@ -2190,6 +2445,9 @@ watch(
                 </button>
                 <button class="btn btn--ghost btn--sm" @click="openTransitions(item)">
                   <LIcon name="History" :size="14" /> 流转
+                </button>
+                <button class="btn btn--ghost btn--sm" title="把材料推送给辅导员或校领导处理" @click="openPushModal(item)">
+                  <LIcon name="Send" :size="14" /> 推送
                 </button>
               </td>
             </tr>
@@ -2646,12 +2904,17 @@ watch(
             </label>
             <label class="eval__field">
               <span class="text-3 text-xs">班级 *</span>
-              <input
+              <select
                 v-model="periodForm.className"
-                class="input"
-                :disabled="Boolean(editingPeriodId)"
-                placeholder="如 计算机2301"
-              />
+                class="select"
+                :disabled="Boolean(editingPeriodId) || periodClassesLoading"
+              >
+                <option value="">{{ periodClassesLoading ? '加载班级中…' : '请选择班级' }}</option>
+                <option v-for="name in periodClassSelectOptions" :key="name" :value="name">{{ name }}</option>
+              </select>
+              <span v-if="!periodClassesLoading && !periodClassSelectOptions.length" class="text-3 text-xs">
+                暂无学生档案，无法确定班级
+              </span>
             </label>
             <label class="eval__field">
               <span class="text-3 text-xs">预约开放时间</span>
@@ -2823,6 +3086,90 @@ watch(
       </div>
     </div>
 
+    <!-- ================= 教师角色弹窗（辅导员 / 班主任 / 校领导 可叠加） ================= -->
+    <div v-if="teacherRoleModal" class="eval__mask" @click.self="teacherRoleModal = null">
+      <div class="eval__modal">
+        <header class="eval__modal-head">
+          <b>教师角色 · {{ teacherRoleModal.teacher.employeeNo }} {{ teacherRoleModal.teacher.name }}</b>
+          <button class="btn btn--ghost btn--sm" @click="teacherRoleModal = null">关闭</button>
+        </header>
+        <div class="eval__modal-body">
+          <p class="text-3 text-xs">
+            「普通老师」是基础身份，始终保留；下面的角色可以叠加勾选，权限取并集。
+            班主任必须绑定所带班级，且只能操作绑定班级的数据。
+          </p>
+          <div class="eval__role-options">
+            <label v-for="item in TEACHER_ROLE_OPTIONS" :key="item.code" class="eval__role-option">
+              <input v-model="teacherRoleModal.roles" type="checkbox" :value="item.code" />
+              <span>
+                <b>{{ item.label }}</b>
+                <small>{{ item.hint }}</small>
+              </span>
+            </label>
+          </div>
+          <label v-if="teacherRoleModal.roles.includes('HEAD_TEACHER')" class="eval__field">
+            <span class="text-3 text-xs">所带班级（可多选，Ctrl/⌘ 点选）*</span>
+            <select v-model="teacherRoleModal.classNames" class="select" multiple size="6">
+              <option v-for="className in allClassOptions" :key="className" :value="className">
+                {{ className }}
+              </option>
+            </select>
+          </label>
+          <label class="eval__field">
+            <span class="text-3 text-xs">调整原因（写入审计日志）</span>
+            <textarea
+              v-model="teacherRoleModal.reason"
+              class="textarea"
+              rows="2"
+              maxlength="500"
+              placeholder="如：2026 年 9 月起担任计科 2026 级 1 班班主任"
+            />
+          </label>
+        </div>
+        <footer class="eval__modal-actions">
+          <button class="btn btn--outline btn--sm" @click="teacherRoleModal = null">取消</button>
+          <button class="btn btn--primary btn--sm" :disabled="teacherRoleModal.saving" @click="submitTeacherRoles">
+            {{ teacherRoleModal.saving ? '保存中…' : '保存角色' }}
+          </button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- ================= 推送审核弹窗 ================= -->
+    <div v-if="pushModal" class="eval__mask" @click.self="pushModal = null">
+      <div class="eval__modal">
+        <header class="eval__modal-head">
+          <b>推送审核材料 · 申报 #{{ pushModal.item.id }}</b>
+          <button class="btn btn--ghost btn--sm" @click="pushModal = null">关闭</button>
+        </header>
+        <div class="eval__modal-body">
+          <p class="text-3 text-xs">
+            把材料转给辅导员或校领导处理，申报状态与分数不变；推送记录会写入审计日志。
+            校领导的申报列表只显示推送给校领导的条目。
+          </p>
+          <div class="eval__form-grid">
+            <label class="eval__field">
+              <span class="text-3 text-xs">推送给 *</span>
+              <select v-model="pushModal.target" class="select">
+                <option value="COUNSELOR">辅导员</option>
+                <option value="SCHOOL_LEADER">校领导</option>
+              </select>
+            </label>
+            <label class="eval__field" style="grid-column: 1 / -1">
+              <span class="text-3 text-xs">推送说明（写入审计日志）</span>
+              <textarea v-model="pushModal.reason" class="textarea" rows="2" maxlength="500" placeholder="如：奖项等级需校领导确认" />
+            </label>
+          </div>
+        </div>
+        <footer class="eval__modal-actions">
+          <button class="btn btn--outline btn--sm" @click="pushModal = null">取消</button>
+          <button class="btn btn--primary btn--sm" :disabled="pushModal.saving" @click="submitPush">
+            {{ pushModal.saving ? '推送中…' : '确认推送' }}
+          </button>
+        </footer>
+      </div>
+    </div>
+
     <!-- ================= 角色权限等级弹窗 ================= -->
     <div v-if="roleModal" class="eval__mask" @click.self="roleModal = null">
       <div class="eval__modal">
@@ -2938,7 +3285,7 @@ watch(
             </label>
           </div>
           <p v-if="!dictClasses.length" class="text-3 text-xs">
-            当前字典没有可选班级。请先在「学生导入 → 学院-专业-班级字典」中新增，再回来录入。
+            当前字典没有可选班级。请先在「学生档案 → 批量导入 → 学院-专业-班级字典」中新增，再回来录入。
           </p>
           <p class="text-3 text-xs">
             保存后同时创建登录账号（账号=学号，初始密码由系统配置）与默认“普通学生”角色；
@@ -4212,5 +4559,44 @@ watch(
   .eval__watermark {
     grid-template-columns: 1fr;
   }
+}
+
+/* 教师角色：列表标签与角色弹窗选项 */
+.eval__role-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.eval__role-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.eval__role-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.eval__role-option input {
+  margin-top: 3px;
+}
+
+.eval__role-option span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.eval__role-option small {
+  color: var(--text-3);
+  font-size: 12px;
 }
 </style>

@@ -21,6 +21,8 @@ import {
   studentRosterTemplateUrl
 } from '@/api/evaluation'
 
+const emit = defineEmits(['changed'])
+
 const MODES = [
   { value: 'INCREMENTAL', label: '增量导入', hint: '只新增与更新，名单外学生不受影响（默认）' },
   { value: 'FULL', label: '全量覆盖', hint: '文件视为完整名单；名单外学生移出在册，需二次确认' }
@@ -43,6 +45,8 @@ const STATUSES = {
 }
 const HEADERS = ['学号', '姓名', '性别', '学院', '专业', '班级', '入学年份', '联系电话']
 
+/** 折叠状态：师生档案里默认收起，点「批量导入」按钮再展开，避免档案列表被长表挤走。 */
+const importOpen = ref(false)
 const mode = ref('INCREMENTAL')
 const policy = ref('SKIP')
 const selectedFile = ref(null)
@@ -186,6 +190,7 @@ async function doConfirm(confirmFullOverwrite) {
       `已入库：新增 ${confirmed.createdRows} 人、更新 ${confirmed.updatedRows} 人、跳过 ${confirmed.skippedRows} 人` +
         (confirmed.removedRows ? `、移出名单 ${confirmed.removedRows} 人` : '')
     )
+    emit('changed')
     await loadImports()
   } catch (e) {
     flash('error', e.message || '确认入库失败')
@@ -239,6 +244,7 @@ async function rollbackBatch(item) {
     const result = await rollbackStudentImport(item.id, reason)
     if (batch.value?.id === item.id) preview.value = { batch: result.batch, removals: [] }
     flash('success', `已撤销：删除账号 ${result.deletedAccounts} 个、恢复档案 ${result.revertedProfiles} 条、恢复在册 ${result.removedFromRoster} 人`)
+    emit('changed')
     await loadImports()
   } catch (e) {
     flash('error', e.message || '撤销失败')
@@ -286,62 +292,82 @@ function resetUpload() {
   error.value = ''
   notice.value = ''
 }
+
+/** 由父级「批量导入」按钮调用：展开导入面板并滚动到可见位置。 */
+function expand() {
+  importOpen.value = true
+  requestAnimationFrame(() => {
+    document.querySelector('.roster')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  })
+}
+
+defineExpose({ expand })
 </script>
 
 <template>
   <div class="roster">
-    <section class="card roster__intro">
-      <div>
-        <h3><LIcon name="Upload" :size="18" /> 学生信息批量导入</h3>
-        <p class="text-3 text-sm">
+    <section class="card">
+      <header class="card__header">
+        <h3 class="card__title"><LIcon name="FileSpreadsheet" :size="17" /> 学生名单批量导入</h3>
+        <div class="roster__actions">
+          <span class="text-3 text-xs">仅管理员可用；校验通过才允许入库</span>
+          <a class="btn btn--outline btn--sm" :href="studentRosterTemplateUrl" download>
+            <LIcon name="Download" :size="15" /> 下载标准模板
+          </a>
+          <button class="btn btn--ghost btn--sm" @click="importOpen = !importOpen">
+            {{ importOpen ? '收起导入' : '展开导入' }}
+          </button>
+        </div>
+      </header>
+      <div class="card__body roster__brief">
+        <p class="text-3 text-xs">
           用于初始化学年学生库、补充新生或批量更新班级归属。表头固定为
           <b>学号、姓名、性别、学院、专业、班级、入学年份、联系电话（选填）</b>，
           缺列、改名或调序都会在校验阶段被拒绝；导入成功即创建学生账号与默认“普通学生”角色，
-          后续可在“学生档案”中调整角色权限等级（如进入班委 / 学生会）。
+          后续可在下方「学生档案」中调整角色权限等级（如进入班委 / 学生会）。
+        </p>
+        <p class="text-3 text-xs roster__headers">
+          标准表头：<span v-for="item in HEADERS" :key="item" class="roster__chip">{{ item }}</span>
         </p>
       </div>
-      <a class="btn btn--primary btn--sm" :href="studentRosterTemplateUrl" download>
-        <LIcon name="Download" :size="15" /> 下载标准模板
-      </a>
-    </section>
 
-    <section class="card">
-      <header class="card__header">
-        <h3 class="card__title"><LIcon name="FileSpreadsheet" :size="17" /> 上传名单</h3>
-        <span class="text-3 text-xs">仅管理员可用；校验通过才允许入库</span>
-      </header>
-      <div class="card__body roster__form">
-        <label class="roster__field">
-          <span class="text-3 text-xs">导入模式</span>
-          <select v-model="mode" class="select">
-            <option v-for="item in MODES" :key="item.value" :value="item.value">{{ item.label }}</option>
-          </select>
-          <span class="text-3 text-xs">{{ modeHint }}</span>
-        </label>
-        <label class="roster__field">
-          <span class="text-3 text-xs">学号已存在时</span>
-          <select v-model="policy" class="select">
-            <option v-for="item in POLICIES" :key="item.value" :value="item.value">{{ item.label }}</option>
-          </select>
-          <span class="text-3 text-xs">{{ policyHint }}</span>
-        </label>
-        <label class="roster__field roster__field--file">
-          <span class="text-3 text-xs">名单文件（.xlsx）</span>
-          <input ref="fileInput" class="input" type="file" accept=".xlsx" @change="onFileChange" />
-          <span class="text-3 text-xs">{{ selectedFile ? `${selectedFile.name} · ${fileSize(selectedFile.size)}` : '请选择按标准模板填写的 .xlsx 文件' }}</span>
-        </label>
-        <div class="roster__form-actions">
-          <button class="btn btn--ghost btn--sm" :disabled="!selectedFile || previewing" @click="resetUpload">清空</button>
-          <button class="btn btn--primary btn--sm" :disabled="!selectedFile || previewing" @click="runPreview">
-            <LIcon name="ScanLine" :size="15" /> {{ previewing ? '校验中…' : '上传并校验' }}
-          </button>
+      <template v-if="importOpen">
+        <div class="card__body roster__upload">
+          <h4 class="roster__subtitle"><LIcon name="Upload" :size="15" /> 上传名单</h4>
+          <div class="roster__form">
+            <label class="roster__field">
+              <span class="text-3 text-xs">导入模式</span>
+              <select v-model="mode" class="select">
+                <option v-for="item in MODES" :key="item.value" :value="item.value">{{ item.label }}</option>
+              </select>
+              <span class="text-3 text-xs">{{ modeHint }}</span>
+            </label>
+            <label class="roster__field">
+              <span class="text-3 text-xs">学号已存在时</span>
+              <select v-model="policy" class="select">
+                <option v-for="item in POLICIES" :key="item.value" :value="item.value">{{ item.label }}</option>
+              </select>
+              <span class="text-3 text-xs">{{ policyHint }}</span>
+            </label>
+            <label class="roster__field roster__field--file">
+              <span class="text-3 text-xs">名单文件（.xlsx）</span>
+              <input ref="fileInput" class="input" type="file" accept=".xlsx" @change="onFileChange" />
+              <span class="text-3 text-xs">{{ selectedFile ? `${selectedFile.name} · ${fileSize(selectedFile.size)}` : '请选择按标准模板填写的 .xlsx 文件' }}</span>
+            </label>
+            <div class="roster__form-actions">
+              <button class="btn btn--ghost btn--sm" :disabled="!selectedFile || previewing" @click="resetUpload">清空</button>
+              <button class="btn btn--primary btn--sm" :disabled="!selectedFile || previewing" @click="runPreview">
+                <LIcon name="ScanLine" :size="15" /> {{ previewing ? '校验中…' : '上传并校验' }}
+              </button>
+            </div>
+          </div>
+          <p v-if="error" class="roster__alert roster__alert--error"><LIcon name="CircleAlert" :size="15" /> {{ error }}</p>
+          <p v-else-if="notice" class="roster__alert roster__alert--ok"><LIcon name="CircleCheck" :size="15" /> {{ notice }}</p>
         </div>
-      </div>
-      <p v-if="error" class="roster__alert roster__alert--error"><LIcon name="CircleAlert" :size="15" /> {{ error }}</p>
-      <p v-else-if="notice" class="roster__alert roster__alert--ok"><LIcon name="CircleCheck" :size="15" /> {{ notice }}</p>
+      </template>
     </section>
 
-    <section v-if="batch" class="card">
+    <section v-if="importOpen && batch" class="card">
       <header class="card__header">
         <h3 class="card__title">
           <LIcon name="Table" :size="17" /> 校验结果 · 批次 #{{ batch.id }}
@@ -448,7 +474,7 @@ function resetUpload() {
       </div>
     </section>
 
-    <section class="card">
+    <section v-if="importOpen" class="card">
       <header class="card__header">
         <h3 class="card__title"><LIcon name="History" :size="17" /> 导入记录</h3>
         <div class="roster__actions">
@@ -500,7 +526,7 @@ function resetUpload() {
       </div>
     </section>
 
-    <section class="card">
+    <section v-if="importOpen" class="card">
       <header class="card__header">
         <h3 class="card__title"><LIcon name="School" :size="17" /> 学院-专业-班级字典</h3>
         <div class="roster__actions">
@@ -531,8 +557,8 @@ function resetUpload() {
           </button>
         </div>
 
-        <p class="text-3 text-xs roster__headers">
-          标准表头：<span v-for="item in HEADERS" :key="item" class="roster__chip">{{ item }}</span>
+        <p v-if="showDictForm" class="text-3 text-xs">
+          新增后即可在导入文件与手动新增学生时使用该学院 / 专业 / 班级。
         </p>
       </div>
     </section>
@@ -623,15 +649,17 @@ function resetUpload() {
 
 <style scoped>
 .roster { display: flex; flex-direction: column; gap: 14px; }
-.roster__intro { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 18px 20px; flex-wrap: wrap; }
-.roster__intro h3 { display: flex; align-items: center; gap: 8px; font-size: 17px; }
-.roster__intro p { margin-top: 6px; max-width: 900px; line-height: 1.7; }
+/* 师生档案内嵌：头部说明保持一行高度，展开后才显示上传表单与历史 */
+.roster__brief { display: flex; flex-direction: column; gap: 6px; padding: 10px 20px 14px; }
+.roster__brief p { max-width: 980px; line-height: 1.7; }
+.roster__upload { border-top: 1px dashed var(--border, #eceff4); margin: 0 20px; padding: 12px 0 16px; }
+.roster__upload > .roster__subtitle { margin: 0 0 10px; display: flex; align-items: center; gap: 6px; }
 .roster__form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 16px; align-items: start; }
 .roster__field { display: flex; flex-direction: column; gap: 6px; }
 .roster__field--file { grid-column: span 2; }
 .roster__form-actions { display: flex; align-items: flex-end; justify-content: flex-end; gap: 8px; grid-column: 1 / -1; }
 .roster__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.roster__alert { display: flex; align-items: center; gap: 8px; margin: 0 20px 16px; padding: 9px 13px; border-radius: 9px; font-size: 13px; }
+.roster__alert { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; padding: 9px 13px; border-radius: 9px; font-size: 13px; }
 .roster__alert--error { background: var(--danger-soft); color: var(--danger); }
 .roster__alert--ok { background: var(--success-soft); color: var(--success); }
 .roster__alert--warn { background: var(--warning-soft, #fdf3e2); color: #a35d00; }
@@ -661,4 +689,13 @@ function resetUpload() {
 .roster__modal-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--border, #eceff4); }
 .roster__check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; margin-top: 6px; }
 .roster__danger-btn { background: var(--danger); border-color: var(--danger); }
+
+/* 手机端：导入表单改单列，说明文字收窄，避免下拉框与提示被裁切 */
+@media (max-width: 720px) {
+  .roster__brief { padding: 10px 14px 12px; }
+  .roster__upload { margin: 0 14px; }
+  .roster__form { grid-template-columns: 1fr; }
+  .roster__field--file { grid-column: auto; }
+  .roster__alert { margin: 10px 0 0; }
+}
 </style>

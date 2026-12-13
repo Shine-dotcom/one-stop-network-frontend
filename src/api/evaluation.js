@@ -1,4 +1,4 @@
-import http from './http'
+import http, { getBlob } from './http'
 
 /**
  * 综测（综合素质测评）接口封装。
@@ -23,6 +23,10 @@ export const updateTeacherManually = (id, data) => http.put(`/evaluation/teacher
 /** 停用 / 启用教师：只停用账号与在册标记，档案保留。 */
 export const toggleTeacherActive = (id, active, reason) =>
   http.post(`/evaluation/teachers/${id}/active`, { active, reason })
+
+/** 调整教师角色（可多选：辅导员/班主任/校领导）与班主任绑定班级，仅管理员与超管可用。 */
+export const updateTeacherRoles = (id, roles, classNames, reason) =>
+  http.put(`/evaluation/teachers/${id}/roles`, { roles, classNames, reason })
 export const teacherTemplateUrl = '/api/evaluation/teachers/import/template'
 export const previewTeacherImport = (file, params) => {
   const form = new FormData()
@@ -118,6 +122,9 @@ export const startSubmissionReview = (id) => http.post(`/evaluation/submissions/
 export const withdrawSubmissionReview = (id, reason) =>
   http.post(`/evaluation/submissions/${id}/review/withdraw`, { reason })
 export const reviewSubmission = (id, data) => http.put(`/evaluation/submissions/${id}/review`, data)
+/** 把材料推送（转办）给辅导员或校领导：target=COUNSELOR|SCHOOL_LEADER。 */
+export const pushSubmission = (id, target, reason) =>
+  http.post(`/evaluation/submissions/${id}/push`, { target, reason })
 export const batchReview = (data) => http.post('/evaluation/submissions/batch-review', data)
 export const submissionAudit = (id) => http.get(`/evaluation/submissions/${id}/audit`)
 /** 驳回/退回补充/标记无效可选的预设原因。 */
@@ -128,14 +135,14 @@ export const submissionTransitions = (id) => http.get(`/evaluation/submissions/$
 export const createSubmissionExport = (data) => http.post('/evaluation/submissions/exports', data)
 export const submissionExportMeta = () => http.get('/evaluation/submissions/exports/meta')
 export const downloadSubmissionExport = (fileId) =>
-  http.get(`/evaluation/submissions/exports/${fileId}/download`, { responseType: 'blob' })
+  getBlob(`/evaluation/submissions/exports/${fileId}/download`)
 /** 管理员检索导出留痕；日志只追加，不提供删除接口。 */
 export const listSubmissionExportLogs = (params) =>
   http.get('/evaluation/submissions/export-logs', { params })
 export const exportSubmissions = (periodId) =>
-  http.get('/evaluation/submissions/export', { params: { periodId }, responseType: 'blob' })
+  getBlob('/evaluation/submissions/export', { params: { periodId } })
 export const exportSubmissionTransitions = (periodId) =>
-  http.get('/evaluation/submissions/transitions/export', { params: { periodId }, responseType: 'blob' })
+  getBlob('/evaluation/submissions/transitions/export', { params: { periodId } })
 
 // ---------------- 材料 ----------------
 export const listMaterials = (submissionId) => http.get(`/evaluation/submissions/${submissionId}/materials`)
@@ -164,6 +171,9 @@ export const uploadGradeImport = (file, params) => {
     headers: { 'Content-Type': 'multipart/form-data' }
   })
 }
+/** 网页端手动录入成绩：字段与模板 7 列一致，落库后同样先进入 PARSED，需再确认批次。 */
+export const createGradeImportManually = (data) =>
+  http.post('/evaluation/grades/imports/manual', data, { timeout: 60000 })
 /** 只换算不落库：返回加权平均分、平均学分绩点与智育“考试课程分”。 */
 export const previewGradeImport = (file, params) => {
   const form = new FormData()
@@ -197,7 +207,7 @@ export const listRevisions = (academicYear, classCode) =>
   http.get('/evaluation/calculation/revisions', { params: { academicYear, classCode } })
 export const listNotifications = () => http.get('/evaluation/calculation/notifications')
 export const exportScores = (academicYear, classCode) =>
-  http.get('/evaluation/calculation/export', { params: { academicYear, classCode }, responseType: 'blob' })
+  getBlob('/evaluation/calculation/export', { params: { academicYear, classCode } })
 
 // ---------------- 审计日志 ----------------
 /** 管理员检索结构化审计日志；学生冻结/解冻按 objectType=STUDENT 查询。 */
@@ -207,4 +217,4 @@ export const auditMeta = () => http.get('/evaluation/audit/meta')
 export const auditArchives = () => http.get('/evaluation/audit/archives')
 export const listAuditAccessLogs = (params) => http.get('/evaluation/audit/access-logs', { params })
 export const exportAuditLogs = (params) =>
-  http.get('/evaluation/audit/logs/export', { params, responseType: 'blob' })
+  getBlob('/evaluation/audit/logs/export', { params })

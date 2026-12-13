@@ -259,7 +259,12 @@ async function submitForm() {
     }
     if (state.teacher) await updateTeacherManually(state.teacher.id, payload)
     else await createTeacherManually(payload)
-    flash('success', state.teacher ? '教师档案已更新' : '教师已新增：登录账号为工号，角色为普通老师')
+    flash(
+      'success',
+      state.teacher
+        ? '教师档案已更新'
+        : '教师已新增：登录账号为工号，默认角色为普通老师（可在列表用「角色」调整）'
+    )
     form.value = null
     emit('changed')
   } catch (e) {
@@ -286,15 +291,24 @@ async function toggleActive(teacher) {
   }
 }
 
-defineExpose({ openForm, toggleActive, reload: loadBatches })
+/** 由父级「批量导入」按钮调用：展开导入面板并滚动到可见位置。 */
+function openImport() {
+  showImport.value = true
+  requestAnimationFrame(() => {
+    document.querySelector('.teacher-archive')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  })
+}
+
+defineExpose({ openForm, toggleActive, reload: loadBatches, openImport })
 </script>
 
 <template>
   <div class="teacher-archive">
     <section class="card">
       <header class="card__header">
-        <h3 class="card__title"><LIcon name="FileSpreadsheet" :size="17" /> 教师名单导入</h3>
+        <h3 class="card__title"><LIcon name="FileSpreadsheet" :size="17" /> 教师名单批量导入</h3>
         <div class="teacher-archive__actions">
+          <span class="text-3 text-xs">仅管理员可用；校验通过才允许入库</span>
           <a class="btn btn--outline btn--sm" :href="teacherTemplateUrl" download>
             <LIcon name="Download" :size="15" /> 下载教师模板
           </a>
@@ -304,106 +318,113 @@ defineExpose({ openForm, toggleActive, reload: loadBatches })
         </div>
       </header>
 
-      <div v-if="showImport" class="card__body">
-        <div class="teacher-archive__form">
-          <label class="teacher-archive__field">
-            <span class="text-3 text-xs">导入模式</span>
-            <select v-model="mode" class="select">
-              <option v-for="item in MODES" :key="item.value" :value="item.value">{{ item.label }}</option>
-            </select>
-          </label>
-          <label class="teacher-archive__field">
-            <span class="text-3 text-xs">工号已存在时</span>
-            <select v-model="policy" class="select">
-              <option v-for="item in POLICIES" :key="item.value" :value="item.value">{{ item.label }}</option>
-            </select>
-          </label>
-          <label class="teacher-archive__field teacher-archive__field--file">
-            <span class="text-3 text-xs">名单文件（.xlsx）</span>
-            <input ref="fileInput" class="input" type="file" accept=".xlsx" @change="onFileChange" />
-          </label>
-          <div class="teacher-archive__form-actions">
-            <button class="btn btn--primary btn--sm" :disabled="!selectedFile || previewing" @click="runPreview">
-              <LIcon name="ScanLine" :size="15" /> {{ previewing ? '校验中…' : '上传并校验' }}
-            </button>
-          </div>
-        </div>
+      <div class="teacher-archive__brief">
         <p class="text-3 text-xs">
           表头固定为：<span v-for="item in HEADERS" :key="item" class="teacher-archive__chip">{{ item }}</span>
           （职称、职务、联系电话、邮箱为选填）；表头不符会被拒绝，导入即创建账号（账号=工号）与教师档案。
+          导入没有独立角色列：<b>职务包含“辅导员”的教师会自动获得辅导员权限</b>，其余为普通老师；
+          已有账号的角色不会被重复导入改动，需要升降级请在下方「教师档案」列表里用「角色」调整。
         </p>
-        <p v-if="error" class="teacher-archive__alert teacher-archive__alert--error"><LIcon name="CircleAlert" :size="15" /> {{ error }}</p>
-        <p v-else-if="notice" class="teacher-archive__alert teacher-archive__alert--ok"><LIcon name="CircleCheck" :size="15" /> {{ notice }}</p>
-
-        <template v-if="batch">
-          <div class="teacher-archive__metrics">
-            <div><b>{{ batch.totalRows }}</b><span>总行数</span></div>
-            <div><b class="teacher-archive__ok">{{ batch.newRows }}</b><span>新增</span></div>
-            <div><b>{{ batch.updateRows }}</b><span>更新</span></div>
-            <div><b>{{ batch.skipRows }}</b><span>跳过</span></div>
-            <div><b class="teacher-archive__danger">{{ batch.errorRows }}</b><span>校验失败</span></div>
-            <div v-if="batch.mode === 'FULL'"><b class="teacher-archive__danger">{{ batch.removeRows }}</b><span>将移出名单</span></div>
-          </div>
-          <div class="teacher-archive__actions">
-            <span class="badge" :class="statusMeta(batch.status).cls">{{ statusMeta(batch.status).label }}</span>
-            <span class="badge badge--info">{{ batch.modeLabel }}</span>
-            <button
-              v-if="batch.status === 'PARSED'"
-              class="btn btn--primary btn--sm"
-              :disabled="!canConfirm || confirming"
-              @click="confirmCurrent"
-            >
-              {{ confirming ? '入库中…' : '确认入库' }}
-            </button>
-          </div>
-          <div v-if="errorRows.length" class="teacher-archive__table-wrap">
-            <table class="table">
-              <thead><tr><th>行号</th><th>工号</th><th>姓名</th><th>学院</th><th>错误原因</th></tr></thead>
-              <tbody>
-                <tr v-for="row in errorRows" :key="row.rowNumber">
-                  <td>{{ row.rowNumber }}</td>
-                  <td class="fw-6">{{ row.employeeNo || '—' }}</td>
-                  <td>{{ row.name || '—' }}</td>
-                  <td>{{ row.college || '—' }}</td>
-                  <td class="teacher-archive__danger">{{ row.error }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </template>
       </div>
 
-      <div v-if="batches.length" class="teacher-archive__table-wrap">
-        <table class="table">
-          <thead>
-            <tr><th>批次</th><th>文件名</th><th>模式</th><th>状态</th><th>总行数</th><th>新增/更新/跳过/失败</th><th>移出</th><th>时间</th><th>操作</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in batches" :key="item.id">
-              <td>#{{ item.id }}</td>
-              <td class="text-xs">{{ item.originalFilename }}</td>
-              <td>{{ item.modeLabel }}</td>
-              <td><span class="badge" :class="statusMeta(item.status).cls">{{ statusMeta(item.status).label }}</span></td>
-              <td>{{ item.totalRows }}</td>
-              <td class="text-xs">{{ item.createdRows }}/{{ item.updatedRows }}/{{ item.skippedRows }}/<span class="teacher-archive__danger">{{ item.errorRows }}</span></td>
-              <td>{{ item.removedRows }}</td>
-              <td class="text-3 text-xs">{{ formatDateTime(item.createdAt) }}</td>
-              <td>
-                <button class="btn btn--ghost btn--sm" @click="openDetail(item)">详情</button>
-                <button
-                  v-if="item.canRollback"
-                  class="btn btn--ghost btn--sm teacher-archive__danger"
-                  title="撤销该批次的入库结果"
-                  :disabled="rollingBack"
-                  @click="rollbackBatch(item)"
-                >
-                  <LIcon name="Undo2" :size="14" /> 撤销导入
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <template v-if="showImport">
+        <div class="card__body">
+          <div class="teacher-archive__form">
+            <label class="teacher-archive__field">
+              <span class="text-3 text-xs">导入模式</span>
+              <select v-model="mode" class="select">
+                <option v-for="item in MODES" :key="item.value" :value="item.value">{{ item.label }}</option>
+              </select>
+            </label>
+            <label class="teacher-archive__field">
+              <span class="text-3 text-xs">工号已存在时</span>
+              <select v-model="policy" class="select">
+                <option v-for="item in POLICIES" :key="item.value" :value="item.value">{{ item.label }}</option>
+              </select>
+            </label>
+            <label class="teacher-archive__field teacher-archive__field--file">
+              <span class="text-3 text-xs">名单文件（.xlsx）</span>
+              <input ref="fileInput" class="input" type="file" accept=".xlsx" @change="onFileChange" />
+            </label>
+            <div class="teacher-archive__form-actions">
+              <button class="btn btn--primary btn--sm" :disabled="!selectedFile || previewing" @click="runPreview">
+                <LIcon name="ScanLine" :size="15" /> {{ previewing ? '校验中…' : '上传并校验' }}
+              </button>
+            </div>
+          </div>
+          <p v-if="error" class="teacher-archive__alert teacher-archive__alert--error"><LIcon name="CircleAlert" :size="15" /> {{ error }}</p>
+          <p v-else-if="notice" class="teacher-archive__alert teacher-archive__alert--ok"><LIcon name="CircleCheck" :size="15" /> {{ notice }}</p>
+
+          <template v-if="batch">
+            <div class="teacher-archive__metrics">
+              <div><b>{{ batch.totalRows }}</b><span>总行数</span></div>
+              <div><b class="teacher-archive__ok">{{ batch.newRows }}</b><span>新增</span></div>
+              <div><b>{{ batch.updateRows }}</b><span>更新</span></div>
+              <div><b>{{ batch.skipRows }}</b><span>跳过</span></div>
+              <div><b class="teacher-archive__danger">{{ batch.errorRows }}</b><span>校验失败</span></div>
+              <div v-if="batch.mode === 'FULL'"><b class="teacher-archive__danger">{{ batch.removeRows }}</b><span>将移出名单</span></div>
+            </div>
+            <div class="teacher-archive__actions">
+              <span class="badge" :class="statusMeta(batch.status).cls">{{ statusMeta(batch.status).label }}</span>
+              <span class="badge badge--info">{{ batch.modeLabel }}</span>
+              <button
+                v-if="batch.status === 'PARSED'"
+                class="btn btn--primary btn--sm"
+                :disabled="!canConfirm || confirming"
+                @click="confirmCurrent"
+              >
+                {{ confirming ? '入库中…' : '确认入库' }}
+              </button>
+            </div>
+            <div v-if="errorRows.length" class="teacher-archive__table-wrap">
+              <table class="table">
+                <thead><tr><th>行号</th><th>工号</th><th>姓名</th><th>学院</th><th>错误原因</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in errorRows" :key="row.rowNumber">
+                    <td>{{ row.rowNumber }}</td>
+                    <td class="fw-6">{{ row.employeeNo || '—' }}</td>
+                    <td>{{ row.name || '—' }}</td>
+                    <td>{{ row.college || '—' }}</td>
+                    <td class="teacher-archive__danger">{{ row.error }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
+        </div>
+
+        <div v-if="batches.length" class="teacher-archive__table-wrap">
+          <table class="table">
+            <thead>
+              <tr><th>批次</th><th>文件名</th><th>模式</th><th>状态</th><th>总行数</th><th>新增/更新/跳过/失败</th><th>移出</th><th>时间</th><th>操作</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in batches" :key="item.id">
+                <td>#{{ item.id }}</td>
+                <td class="text-xs">{{ item.originalFilename }}</td>
+                <td>{{ item.modeLabel }}</td>
+                <td><span class="badge" :class="statusMeta(item.status).cls">{{ statusMeta(item.status).label }}</span></td>
+                <td>{{ item.totalRows }}</td>
+                <td class="text-xs">{{ item.createdRows }}/{{ item.updatedRows }}/{{ item.skippedRows }}/<span class="teacher-archive__danger">{{ item.errorRows }}</span></td>
+                <td>{{ item.removedRows }}</td>
+                <td class="text-3 text-xs">{{ formatDateTime(item.createdAt) }}</td>
+                <td>
+                  <button class="btn btn--ghost btn--sm" @click="openDetail(item)">详情</button>
+                  <button
+                    v-if="item.canRollback"
+                    class="btn btn--ghost btn--sm teacher-archive__danger"
+                    title="撤销该批次的入库结果"
+                    :disabled="rollingBack"
+                    @click="rollbackBatch(item)"
+                  >
+                    <LIcon name="Undo2" :size="14" /> 撤销导入
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
     </section>
 
     <!-- 全量覆盖二次确认 -->
@@ -463,7 +484,13 @@ defineExpose({ openForm, toggleActive, reload: loadBatches })
             </label>
             <label class="teacher-archive__field">
               <span class="text-3 text-xs">职务</span>
-              <input v-model="form.position" class="input" maxlength="64" placeholder="如 辅导员 / 班主任" />
+              <input v-model="form.position" class="input" maxlength="64" placeholder="如 辅导员 / 班主任" list="teacher-position-options" />
+              <datalist id="teacher-position-options">
+                <option value="辅导员" />
+                <option value="班主任" />
+                <option value="教研室主任" />
+                <option value="无" />
+              </datalist>
             </label>
             <label class="teacher-archive__field">
               <span class="text-3 text-xs">联系电话（选填）</span>
@@ -478,7 +505,11 @@ defineExpose({ openForm, toggleActive, reload: loadBatches })
               <textarea v-model="form.remark" class="textarea" rows="2" maxlength="500" placeholder="如：新入职 / 职称晋升" />
             </label>
           </div>
-          <p class="text-3 text-xs">保存后同时创建登录账号（账号=工号，初始密码由系统配置）与教师档案，角色为普通老师；工号不可修改。</p>
+          <p class="text-3 text-xs">
+            保存后同时创建登录账号（账号=工号，初始密码由系统配置）与教师档案；工号不可修改。
+            新账号默认「普通老师」，需要辅导员/班主任/校领导权限时，请在教师列表用「角色」按钮调整
+            （班主任必须同时选择所带班级）。
+          </p>
           <div class="teacher-archive__modal-actions">
             <button class="btn btn--outline btn--sm" @click="form = null">取消</button>
             <button class="btn btn--primary btn--sm" :disabled="form.saving" @click="submitForm">
@@ -530,6 +561,8 @@ defineExpose({ openForm, toggleActive, reload: loadBatches })
 
 <style scoped>
 .teacher-archive { display: flex; flex-direction: column; gap: 10px; }
+.teacher-archive__brief { padding: 10px 20px 12px; }
+.teacher-archive__brief p { max-width: 980px; line-height: 1.7; }
 .teacher-archive__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .teacher-archive__form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 16px; align-items: center; margin-bottom: 10px; }
 .teacher-archive__field { display: flex; flex-direction: column; gap: 6px; }
@@ -554,4 +587,10 @@ defineExpose({ openForm, toggleActive, reload: loadBatches })
 .teacher-archive__modal-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 8px 0 0; }
 .teacher-archive__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 16px; }
 .teacher-archive__check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; }
+
+/* 手机端：导入表单改单列，说明文字收窄 */
+@media (max-width: 720px) {
+  .teacher-archive__brief { padding: 10px 14px 12px; }
+  .teacher-archive__form { grid-template-columns: 1fr; }
+}
 </style>

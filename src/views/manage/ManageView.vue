@@ -9,8 +9,8 @@ const router = useRouter()
 const userStore = useUserStore()
 
 const EVAL_BASE = '/evaluation/manage'
-/** 综测管理的分区深链：/evaluation/manage?tab=xxx */
-const evalTab = (key) => `${EVAL_BASE}?tab=${key}`
+/** 综测管理的分区深链：/evaluation/manage?tab=xxx；kind 用于师生档案的二级分区。 */
+const evalTab = (key, kind) => `${EVAL_BASE}?tab=${key}${kind ? `&kind=${kind}` : ''}`
 
 /**
  * 内容发布管理：直接接通新闻公告模块，入口按当前账号权限裁剪，
@@ -32,8 +32,12 @@ const modules = computed(() => [
     icon: 'Users',
     status: 'dev',
     entries: [
-      { label: '师生档案', to: evalTab('students') },
-      { label: '学生导入', to: evalTab('roster') }
+      ...(userStore.isAdmin || userStore.isCounselor
+        ? [{ label: '学生档案', to: evalTab('students') }]
+        : []),
+      ...(userStore.isAdmin
+        ? [{ label: '教师档案', to: evalTab('students', 'teachers') }]
+        : [])
     ]
   },
   {
@@ -53,43 +57,18 @@ const modules = computed(() => [
   },
   {
     title: '综测管理',
-    desc: '测评批次配置、加分项审核、成绩公示与申诉处理，共 8 个分区。',
+    desc: '测评批次配置、加分项审核、成绩公示与申诉处理，共 7 个分区。',
     icon: 'Trophy',
     status: 'ready',
     to: EVAL_BASE
-  },
-  {
-    title: '消息推送',
-    desc: '面向个人 / 班级 / 全校的多级消息触达策略。',
-    icon: 'Send',
-    status: 'plan'
-  },
-  {
-    title: '数据看板',
-    desc: '社区活跃度、问卷参与率、事务办结率等指标总览。',
-    icon: 'BarChart3',
-    status: 'plan'
-  },
-  {
-    title: '权限与角色',
-    desc: '基于 RBAC 的菜单与操作权限配置。',
-    icon: 'KeyRound',
-    status: 'plan'
-  },
-  {
-    title: '系统设置',
-    desc: '站点参数、字典表与集成服务（RabbitMQ / AI）配置。',
-    icon: 'Settings',
-    status: 'plan'
   }
 ])
 
-/** 综测管理 8 个分区，与管理空间工作台一一对接。 */
+/** 综测管理 7 个分区，与管理空间工作台一一对接。 */
 const evalSections = [
   { key: 'grades', title: '成绩导入', desc: '学业成绩表导入校验，导入后可直接建周期。', icon: 'FileText' },
   { key: 'periods', title: '申报周期', desc: '按学年 / 学期 / 班级开启、延期或关闭申报。', icon: 'CalendarDays' },
-  { key: 'roster', title: '学生导入', desc: '按班级批量导入学生名单与班级归属。', icon: 'Upload' },
-  { key: 'students', title: '师生档案', desc: '学生与教师账号、角色、冻结状态维护。', icon: 'GraduationCap' },
+  { key: 'students', title: '师生档案', desc: '学生 / 教师名单批量导入，账号、角色与冻结状态维护。', icon: 'GraduationCap' },
   { key: 'submissions', title: '申报审核', desc: '加分材料逐条审核、批量通过、驳回与导出。', icon: 'ClipboardList' },
   { key: 'calc', title: '计算任务', desc: '综测总分计算、增量预览与复议重算。', icon: 'BarChart3' },
   { key: 'watermark', title: '水印设置', desc: '材料预览水印的样式与文案配置。', icon: 'Stamp' },
@@ -119,7 +98,7 @@ const goEvalSection = (key) => router.push(evalTab(key))
       <header class="sections__head">
         <div>
           <h3 class="sections__title"><LIcon name="Trophy" :size="17" /> 综测管理 · 细分功能</h3>
-          <p class="sections__sub">综测管理内的 8 个分区，点进去即定位到对应标签页。</p>
+          <p class="sections__sub">综测管理内的 7 个分区，点进去即定位到对应标签页。</p>
         </div>
         <button class="btn btn--outline btn--sm" @click="router.push(EVAL_BASE)">
           打开综测管理 <LIcon name="ArrowUpRight" :size="14" />
@@ -144,7 +123,14 @@ const goEvalSection = (key) => router.push(evalTab(key))
       </div>
 
       <p v-if="!userStore.isAdmin" class="sections__hint">
-        <LIcon name="Lock" :size="13" /> 当前账号不是管理员，进入分区会被后端权限校验拦回主页。
+        <LIcon name="Lock" :size="13" />
+        {{ userStore.isCounselor
+          ? '当前账号是辅导员，只有综测业务相关分区可用；名单导入、审计日志等管理员专属能力会被后端拦回。'
+          : userStore.isHeadTeacher
+            ? '当前账号是班主任，只能看到本人所带班级的成绩、申报周期与申报审核。'
+            : userStore.isSchoolLeader
+              ? '当前账号是校领导，申报审核只显示被老师推送的条目，避免全校待办堆积。'
+              : '当前账号不是管理员，进入分区会被后端权限校验拦回主页。' }}
       </p>
     </section>
   </div>

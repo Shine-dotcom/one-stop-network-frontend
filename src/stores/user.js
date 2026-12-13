@@ -25,6 +25,22 @@ export const useUserStore = defineStore('user', {
     isAdmin() {
       return this.authorities.includes('ROLE_ADMIN') || this.authorities.includes('ROLE_SUPER_ADMIN')
     },
+    /** 辅导员：管理员的部分权限（综测业务、本班导出、学生角色调整），不含名单导入与审计。 */
+    isCounselor() {
+      return this.authorities.includes('ROLE_COUNSELOR')
+    },
+    /** 班主任：只对绑定班级有成绩、周期、审核与导出权限。 */
+    isHeadTeacher() {
+      return this.authorities.includes('ROLE_HEAD_TEACHER')
+    },
+    /** 校领导：全校范围，申报只处理被推送的条目。 */
+    isSchoolLeader() {
+      return this.authorities.includes('ROLE_SCHOOL_LEADER')
+    },
+    /** 能进入综测管理：管理员 / 超管 / 辅导员 / 班主任 / 校领导。 */
+    canManageEvaluation() {
+      return this.isAdmin || this.isCounselor || this.isHeadTeacher || this.isSchoolLeader
+    },
     isSuperAdmin() {
       return this.authorities.includes('ROLE_SUPER_ADMIN')
     },
