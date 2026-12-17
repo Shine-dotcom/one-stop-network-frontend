@@ -227,7 +227,6 @@ function openForm(teacher = null) {
     gender: teacher?.gender || '男',
     college: teacher?.college || '',
     title: teacher?.title || '',
-    position: teacher?.position || '',
     phone: teacher?.phone || '',
     email: teacher?.email || '',
     remark: '',
@@ -254,7 +253,8 @@ async function submitForm() {
       gender: state.gender,
       college: state.college.trim(),
       title: state.title.trim(),
-      position: state.position.trim(),
+      // 表单不再编辑职务：编辑时保留档案原有职务，新增时留空。
+      position: state.teacher ? state.teacher.position || '' : '',
       phone: state.phone.trim(),
       email: state.email.trim(),
       remark: state.remark.trim()
@@ -480,19 +480,9 @@ defineExpose({ openForm, toggleActive, reload: loadBatches, openImport })
               <span class="text-3 text-xs">学院 *</span>
               <input v-model="form.college" class="input" maxlength="128" placeholder="如 数字技术应用产业学院" />
             </label>
-            <label class="teacher-archive__field">
+            <label class="teacher-archive__field teacher-archive__field--wide">
               <span class="text-3 text-xs">职称</span>
               <input v-model="form.title" class="input" maxlength="64" placeholder="如 讲师 / 副教授" />
-            </label>
-            <label class="teacher-archive__field">
-              <span class="text-3 text-xs">职务</span>
-              <input v-model="form.position" class="input" maxlength="64" placeholder="如 辅导员 / 班主任" list="teacher-position-options" />
-              <datalist id="teacher-position-options">
-                <option value="辅导员" />
-                <option value="班主任" />
-                <option value="教研室主任" />
-                <option value="无" />
-              </datalist>
             </label>
             <label class="teacher-archive__field">
               <span class="text-3 text-xs">联系电话（选填）</span>
