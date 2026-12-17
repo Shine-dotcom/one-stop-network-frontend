@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import LIcon from '@/components/LIcon.vue'
 import {
   confirmGradeImport,
@@ -68,6 +68,11 @@ function blankRow() {
 }
 
 const statusMeta = (status) => STATUS[status] || { label: status || '—', cls: 'badge--info' }
+/** 学号校验失败的问题行数量（后端在错误原因里明确标注）。 */
+const invalidStudentRows = computed(
+  () =>
+    (detail.value?.errors || []).filter((row) => (row.error || '').includes('学号不在该班级学生档案中')).length
+)
 const formatDateTime = (value) => {
   if (!value) return '—'
   const date = new Date(value)
@@ -184,7 +189,10 @@ async function upload() {
       className: form.className,
       term: form.term
     })
-    notice.value = '成绩已解析，请核对明细后确认导入'
+    const view = detail.value?.importView
+    notice.value = view?.errorRows
+      ? `有效 ${view.validRows} 行已解析（待确认）；${view.errorRows} 行存在问题已跳过，详见下方问题行明细`
+      : '成绩已解析，请核对明细后确认导入'
     preview.value = null
     selectedFile.value = null
     if (fileInput.value) fileInput.value.value = ''
@@ -254,7 +262,10 @@ async function submitManual() {
       term: form.term,
       rows
     })
-    notice.value = '手动录入的成绩已解析，请核对明细后确认导入'
+    const view = detail.value?.importView
+    notice.value = view?.errorRows
+      ? `有效 ${view.validRows} 行已解析（待确认）；${view.errorRows} 行存在问题已跳过，详见下方问题行明细`
+      : '手动录入的成绩已解析，请核对明细后确认导入'
     manualRows.value = [blankRow()]
     await Promise.all([loadImports(), loadPrecheck()])
   } catch (e) {
@@ -391,6 +402,8 @@ function createPeriod() {
           ② 标准模板（必填列：学号、课程、学分、成绩）。五级制按 优秀95 / 良好85 / 中等75 / 及格65 / 不及格50
           换算，绩点为 (成绩-50)/10（优秀 4.5、良好 3.5、中等 2.5、及格 1.5），低于 60 分记 0；
           综测智育“考试课程分” = 学分加权平均分 × 45%。
+          学号按所选班级的学生档案校验：无效学号的行会标出行号并跳过，其余有效行照常入库；
+          已导入过成绩的学号在确认后覆盖更新该生成绩，其他学生成绩保留。
         </p>
       </div>
       <p v-if="precheck?.hasConfirmedImport" class="grade__precheck grade__precheck--ok">
@@ -500,7 +513,7 @@ function createPeriod() {
           </table>
         </div>
         <p v-if="preview.errors.length" class="text-3 text-xs grade__danger grade__preview-errors">
-          有 {{ preview.errors.length }} 条成绩无法换算（如“缺考”），已跳过；修正后重新预览即可。
+          有 {{ preview.errors.length }} 条成绩无法换算或学号无效，已跳过；修正后重新预览即可。
         </p>
       </div>
     </section>
@@ -529,7 +542,7 @@ function createPeriod() {
           <div><b>{{ detail.importView.validRows }}</b><span>有效行</span></div>
           <div><b class="grade__danger">{{ detail.importView.errorRows }}</b><span>错误行</span></div>
           <div><b>{{ detail.importView.studentCount ?? detail.students.length }}</b><span>学生数</span></div>
-          <div><b>{{ detail.importView.unknownStudents }}</b><span>未匹配档案</span></div>
+          <div><b class="grade__danger">{{ invalidStudentRows }}</b><span>无效学号行</span></div>
         </div>
         <p class="text-3 text-xs">
           {{ detail.importView.academicYear }} · {{ detail.importView.className }} · {{ detail.importView.term }} ·
@@ -571,7 +584,7 @@ function createPeriod() {
         </div>
 
         <template v-if="detail.errors.length">
-          <h4 class="grade__subtitle">错误明细（不参与绩点计算）</h4>
+          <h4 class="grade__subtitle">问题行（已跳过，不参与绩点计算）</h4>
           <div class="grade__table-wrap">
             <table class="table">
               <thead>

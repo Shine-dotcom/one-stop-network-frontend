@@ -14,6 +14,7 @@ import GradeImportPanel from './GradeImportPanel.vue'
 import StudentRosterPanel from './StudentRosterPanel.vue'
 import TeacherProfilePanel from './TeacherProfilePanel.vue'
 import {
+  addStudentOrgUnit,
   archivePeriod,
   unarchivePeriod,
   auditArchives as fetchAuditArchives,
@@ -497,13 +498,13 @@ const manuallyOpenPeriod = async (period) => {  if (!window.confirm(`立即开�
 const manuallyClosePeriod = async (period) => {
   if (
     !window.confirm(
-      `确认关闭「${period.academicYear} · ${period.className}」？关闭后学生侧填报、材料上传、撤回全部锁定，未提交内容保留为草稿且不可修改。`
+      `确认关闭「${period.academicYear} · ${period.className}」？关闭后学生侧填报、材料上传、撤回全部锁定，未提交内容保留为草稿且不可修改；系统会立即开始该班级的全量综测计算。`
     )
   )
     return
   try {
     await closePeriod(period.id)
-    notify('success', '申报通道已关闭，已进入审核环节')
+    notify('success', '申报通道已关闭，全量综测计算已自动开始，可在「计算任务」查看进度')
     await loadPeriods()
   } catch (error) {
     notifyError(error)
@@ -625,6 +626,49 @@ const loadStudentDictionary = async () => {
     studentDict.value = (await studentRosterDictionary()) || { colleges: [] }
   } catch {
     studentDict.value = { colleges: [] }
+  }
+}
+
+/* ---------------- 新增班级（学院-专业-班级字典） ---------------- */
+const classModal = ref(false)
+const classSubmitting = ref(false)
+const classForm = reactive({ college: '', major: '', className: '' })
+/** 输入时的候选：优先复用已有字典，避免同一学院/专业被写成多个别名。 */
+const classCollegeOptions = computed(() => dictColleges.value.map((item) => item.name))
+const classMajorOptions = computed(
+  () => dictColleges.value.find((item) => item.name === classForm.college)?.majors?.map((item) => item.name) || []
+)
+const classClassOptions = computed(
+  () =>
+    dictColleges.value
+      .find((item) => item.name === classForm.college)
+      ?.majors?.find((item) => item.name === classForm.major)?.classes || []
+)
+
+const openClassModal = async () => {
+  classForm.college = studentForm.college || ''
+  classForm.major = studentForm.major || ''
+  classForm.className = ''
+  classModal.value = true
+  await loadStudentDictionary()
+}
+
+const submitClass = async () => {
+  if (classSubmitting.value) return
+  const college = classForm.college.trim()
+  const major = classForm.major.trim()
+  const className = classForm.className.trim()
+  if (!college || !major || !className) return notify('error', '学院、专业、班级都不能为空')
+  classSubmitting.value = true
+  try {
+    await addStudentOrgUnit({ college, major, className })
+    await loadStudentDictionary()
+    classModal.value = false
+    notify('success', `班级已新增：${college} · ${major} · ${className}`)
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    classSubmitting.value = false
   }
 }
 
@@ -2212,6 +2256,9 @@ watch(
         <h3 class="card__title"><LIcon name="GraduationCap" :size="17" /> 学生档案</h3>
         <div class="eval__actions">
           <button class="btn btn--outline btn--sm" @click="loadStudents">刷新</button>
+          <button v-if="isAdmin" class="btn btn--outline btn--sm" title="学院-专业-班级字典：新增后手动录入与名单导入即可选用" @click="openClassModal()">
+            <LIcon name="School" :size="15" /> 新增班级
+          </button>
           <button v-if="isAdmin" class="btn btn--primary btn--sm" @click="openStudentModal()">
             <LIcon name="Plus" :size="15" /> 手动新增学生
           </button>
@@ -3220,6 +3267,69 @@ watch(
       </div>
     </div>
 
+    <!-- ================= 新增班级弹窗 ================= -->
+    <div v-if="classModal" class="eval__mask eval__mask--top" @click.self="classModal = false">
+      <div class="card eval__modal">
+        <div class="eval__modal-head">
+          <b>新增班级</b>
+          <button class="btn btn--ghost btn--sm" @click="classModal = false">关闭</button>
+        </div>
+        <div class="eval__modal-body">
+          <div class="eval__form-grid">
+            <label class="eval__field">
+              <span class="text-3 text-xs">学院 *</span>
+              <input
+                v-model.trim="classForm.college"
+                class="input"
+                list="class-college-options"
+                maxlength="128"
+                placeholder="如 数字技术应用产业学院"
+              />
+              <datalist id="class-college-options">
+                <option v-for="item in classCollegeOptions" :key="item" :value="item" />
+              </datalist>
+            </label>
+            <label class="eval__field">
+              <span class="text-3 text-xs">专业 *</span>
+              <input
+                v-model.trim="classForm.major"
+                class="input"
+                list="class-major-options"
+                maxlength="128"
+                placeholder="如 数据科学与大数据技术"
+              />
+              <datalist id="class-major-options">
+                <option v-for="item in classMajorOptions" :key="item" :value="item" />
+              </datalist>
+            </label>
+            <label class="eval__field eval__field--wide">
+              <span class="text-3 text-xs">班级 *</span>
+              <input
+                v-model.trim="classForm.className"
+                class="input"
+                list="class-class-options"
+                maxlength="128"
+                placeholder="如 数据科学2026级1班"
+              />
+              <datalist id="class-class-options">
+                <option v-for="item in classClassOptions" :key="item" :value="item" />
+              </datalist>
+            </label>
+          </div>
+          <p class="text-3 text-xs">
+            新增后立即生效：手动新增学生、编辑学生档案与名单批量导入都可选用该班级。
+            学院 / 专业如已存在，请沿用字典中的原名，避免产生重复项。
+          </p>
+          <div class="eval__modal-actions">
+            <button class="btn btn--outline btn--sm" @click="classModal = false">取消</button>
+            <button class="btn btn--primary btn--sm" :disabled="classSubmitting" @click="submitClass">
+              {{ classSubmitting ? '保存中…' : '保存' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- ================= 学生弹窗 ================= -->
     <div v-if="studentModal" class="eval__mask" @click.self="studentModal = false">
       <div class="card eval__modal">
@@ -3285,7 +3395,9 @@ watch(
             </label>
           </div>
           <p v-if="!dictClasses.length" class="text-3 text-xs">
-            当前字典没有可选班级。请先在「学生档案 → 批量导入 → 学院-专业-班级字典」中新增，再回来录入。
+            当前学院 / 专业下没有可选班级，请先
+            <button class="btn btn--ghost btn--sm" type="button" @click="openClassModal()">新增班级</button>
+            后再回来录入。
           </p>
           <p class="text-3 text-xs">
             保存后同时创建登录账号（账号=学号，初始密码由系统配置）与默认“普通学生”角色；
@@ -4164,6 +4276,10 @@ watch(
   place-items: center;
   padding: 24px;
   background: rgba(15, 23, 42, 0.45);
+}
+
+.eval__mask--top {
+  z-index: 45;
 }
 
 .eval__modal {
