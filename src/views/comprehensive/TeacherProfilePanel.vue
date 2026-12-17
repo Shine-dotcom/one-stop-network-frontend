@@ -231,6 +231,7 @@ function openForm(teacher = null) {
     phone: teacher?.phone || '',
     email: teacher?.email || '',
     remark: '',
+    error: '',
     saving: false
   }
 }
@@ -238,11 +239,12 @@ function openForm(teacher = null) {
 async function submitForm() {
   const state = form.value
   if (!state || state.saving) return
-  if (!state.employeeNo.trim()) return flash('error', '工号不能为空')
-  if (!state.name.trim()) return flash('error', '姓名不能为空')
-  if (!state.college.trim()) return flash('error', '学院不能为空')
+  state.error = ''
+  if (!state.employeeNo.trim()) return (state.error = '工号不能为空')
+  if (!state.name.trim()) return (state.error = '姓名不能为空')
+  if (!state.college.trim()) return (state.error = '学院不能为空')
   if (state.phone.trim() && !/^1[3-9]\d{9}$/.test(state.phone.trim()))
-    return flash('error', '联系电话请填写 11 位手机号，或留空')
+    return (state.error = '联系电话请填写 11 位手机号，或留空')
 
   state.saving = true
   try {
@@ -268,7 +270,7 @@ async function submitForm() {
     form.value = null
     emit('changed')
   } catch (e) {
-    flash('error', e.message || '保存失败')
+    state.error = e.message || '保存失败'
   } finally {
     if (form.value) form.value.saving = false
   }
@@ -509,6 +511,9 @@ defineExpose({ openForm, toggleActive, reload: loadBatches, openImport })
             保存后同时创建登录账号（账号=工号，初始密码由系统配置）与教师档案；工号不可修改。
             新账号默认「普通老师」，需要辅导员/班主任/校领导权限时，请在教师列表用「角色」按钮调整
             （班主任必须同时选择所带班级）。
+          </p>
+          <p v-if="form.error" class="teacher-archive__alert teacher-archive__alert--error">
+            <LIcon name="CircleAlert" :size="15" /> {{ form.error }}
           </p>
           <div class="teacher-archive__modal-actions">
             <button class="btn btn--outline btn--sm" @click="form = null">取消</button>
