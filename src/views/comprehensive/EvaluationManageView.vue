@@ -3135,7 +3135,7 @@ watch(
 
     <!-- ================= 教师角色弹窗（辅导员 / 班主任 / 校领导 可叠加） ================= -->
     <div v-if="teacherRoleModal" class="eval__mask" @click.self="teacherRoleModal = null">
-      <div class="eval__modal">
+      <div class="card eval__modal">
         <header class="eval__modal-head">
           <b>教师角色 · {{ teacherRoleModal.teacher.employeeNo }} {{ teacherRoleModal.teacher.name }}</b>
           <button class="btn btn--ghost btn--sm" @click="teacherRoleModal = null">关闭</button>
@@ -3184,7 +3184,7 @@ watch(
 
     <!-- ================= 推送审核弹窗 ================= -->
     <div v-if="pushModal" class="eval__mask" @click.self="pushModal = null">
-      <div class="eval__modal">
+      <div class="card eval__modal">
         <header class="eval__modal-head">
           <b>推送审核材料 · 申报 #{{ pushModal.item.id }}</b>
           <button class="btn btn--ghost btn--sm" @click="pushModal = null">关闭</button>
@@ -3219,7 +3219,7 @@ watch(
 
     <!-- ================= 角色权限等级弹窗 ================= -->
     <div v-if="roleModal" class="eval__mask" @click.self="roleModal = null">
-      <div class="eval__modal">
+      <div class="card eval__modal">
         <header class="eval__modal-head">
           <b>角色权限等级 · {{ roleModal.student.studentNumber }}</b>
           <button class="btn btn--ghost btn--sm" @click="roleModal = null">关闭</button>
@@ -4287,6 +4287,10 @@ watch(
   flex-direction: column;
   width: min(560px, 100%);
   max-height: 82vh;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.28);
+  overflow: hidden;
 }
 
 .eval__modal--wide {
@@ -4331,6 +4335,11 @@ watch(
   justify-content: flex-end;
   gap: 8px;
   padding-top: 4px;
+}
+
+.eval__modal > .eval__modal-actions {
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--border-soft);
 }
 
 .eval__freeze-logs {
