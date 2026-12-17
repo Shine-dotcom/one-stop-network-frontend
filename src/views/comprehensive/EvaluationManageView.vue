@@ -1222,9 +1222,35 @@ const duplicateSiblings = computed(() => {
 })
 const materialStatusLabel = (material) =>
   material.status === 'READY' ? '已加水印' : material.status === 'FAILED' ? '水印失败' : '水印生成中'
+const materialBadgeClass = (material) =>
+  material.status === 'READY'
+    ? 'badge--success'
+    : material.status === 'FAILED'
+      ? 'badge--danger'
+      : 'badge--warning'
+const isImageMaterial = (material) =>
+  typeof material.contentType === 'string' && material.contentType.startsWith('image/')
 const openMaterialPreview = (material) => {
   if (material.status && material.status !== 'READY') return
   window.open(materialPreviewUrl(material.id), '_blank', 'noopener')
+}
+
+/* ----- 申报列表「查看图片」入口 ----- */
+const materialViewer = ref(null)
+const materialViewerItems = ref([])
+const materialViewerLoading = ref(false)
+const openMaterialViewer = async (item) => {
+  materialViewer.value = { item }
+  materialViewerItems.value = []
+  materialViewerLoading.value = true
+  try {
+    materialViewerItems.value = (await listMaterials(item.id)) || []
+  } catch (error) {
+    materialViewerItems.value = []
+    notifyError(error)
+  } finally {
+    materialViewerLoading.value = false
+  }
 }
 
 const parseScore = (raw) => {
@@ -2471,6 +2497,13 @@ watch(
               <td class="fw-6">{{ item.approvedScore === null || item.approvedScore === undefined ? '—' : item.approvedScore }}</td>
               <td class="text-3 text-xs">{{ formatDateTime(item.updatedAt) }}</td>
               <td class="eval__actions">
+                <button
+                  class="btn btn--outline btn--sm"
+                  title="查看该申报上传的证明材料图片"
+                  @click="openMaterialViewer(item)"
+                >
+                  <LIcon name="Image" :size="14" /> 查看图片
+                </button>
                 <button class="btn btn--primary btn--sm" @click="openReview('APPROVED', item)">通过</button>
                 <button class="btn btn--outline btn--sm eval__danger" @click="openReview('REJECTED', item)">驳回</button>
                 <button class="btn btn--outline btn--sm" @click="openReview('RETURNED', item)">退回补充</button>
@@ -2501,6 +2534,46 @@ watch(
         </table>
       </div>
     </section>
+
+    <!-- ================= 申报图片查看弹窗 ================= -->
+    <div v-if="materialViewer" class="eval__mask" @click.self="materialViewer = null">
+      <div class="card eval__modal eval__modal--wide">
+        <header class="eval__modal-head">
+          <b>申报图片 · #{{ materialViewer.item.id }} {{ materialViewer.item.title }}</b>
+          <button class="btn btn--ghost btn--sm" @click="materialViewer = null">关闭</button>
+        </header>
+        <div class="eval__modal-body">
+          <p class="text-3 text-xs">点击图片可在新窗口查看带水印原件；仅展示该申报上传的证明材料。</p>
+          <div v-if="materialViewerLoading" class="text-3 text-xs">加载中…</div>
+          <p v-else-if="!materialViewerItems.length" class="text-3 text-xs">该申报暂无上传材料</p>
+          <div v-else class="eval__material-grid">
+            <div v-for="material in materialViewerItems" :key="material.id" class="eval__material-card">
+              <button
+                type="button"
+                class="eval__material-thumb"
+                :disabled="Boolean(material.status && material.status !== 'READY')"
+                :title="material.failureReason || materialStatusLabel(material)"
+                @click="openMaterialPreview(material)"
+              >
+                <img
+                  v-if="isImageMaterial(material) && (!material.status || material.status === 'READY')"
+                  :src="materialPreviewUrl(material.id)"
+                  :alt="material.filename || `材料 #${material.id}`"
+                />
+                <span v-else class="eval__material-placeholder">
+                  <LIcon name="FileText" :size="28" />
+                  {{ material.status && material.status !== 'READY' ? materialStatusLabel(material) : '点击查看文件' }}
+                </span>
+              </button>
+              <div class="eval__material-meta">
+                <span class="text-xs" :title="material.filename">{{ material.filename || `材料 #${material.id}` }}</span>
+                <span class="badge" :class="materialBadgeClass(material)">{{ materialStatusLabel(material) }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- ================= 4. 计算任务 ================= -->
     <section v-if="tab === 'calc'" class="eval__stack">
@@ -4563,6 +4636,71 @@ watch(
 .eval__material-link:disabled {
   color: var(--text-3);
   cursor: not-allowed;
+}
+
+.eval__material-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.eval__material-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--panel-soft);
+}
+
+.eval__material-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  padding: 0;
+  border: 0;
+  background: var(--bg);
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.eval__material-thumb:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.eval__material-thumb img {
+  display: block;
+  width: 100%;
+  height: 220px;
+  object-fit: contain;
+  background: #fff;
+}
+
+.eval__material-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.eval__material-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.eval__material-meta > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .eval__audit-filters {
