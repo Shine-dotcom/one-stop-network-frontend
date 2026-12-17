@@ -45,6 +45,7 @@ const STATUSES = {
   ROLLED_BACK: { label: '已撤销', cls: 'badge--danger' }
 }
 const HEADERS = ['工号', '姓名', '性别', '学院', '职称', '职务', '联系电话', '邮箱']
+const TITLE_OPTIONS = ['助教', '讲师', '副教授', '教授']
 
 const mode = ref('INCREMENTAL')
 const policy = ref('SKIP')
@@ -482,7 +483,13 @@ defineExpose({ openForm, toggleActive, reload: loadBatches, openImport })
             </label>
             <label class="teacher-archive__field teacher-archive__field--wide">
               <span class="text-3 text-xs">职称</span>
-              <input v-model="form.title" class="input" maxlength="64" placeholder="如 讲师 / 副教授" />
+              <select v-model="form.title" class="select">
+                <option value="">请选择职称（选填）</option>
+                <option v-for="item in TITLE_OPTIONS" :key="item" :value="item">{{ item }}</option>
+                <option v-if="form.title && !TITLE_OPTIONS.includes(form.title)" :value="form.title">
+                  {{ form.title }}（原值）
+                </option>
+              </select>
             </label>
             <label class="teacher-archive__field">
               <span class="text-3 text-xs">联系电话（选填）</span>
