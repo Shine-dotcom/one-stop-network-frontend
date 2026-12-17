@@ -2186,8 +2186,8 @@ watch(
         <table class="table">
           <thead>
             <tr>
-              <th>工号</th><th>姓名</th><th>性别</th><th>学院</th><th>职称</th><th>职务</th>
-              <th>角色</th><th>联系电话</th><th>邮箱</th><th>状态</th><th>操作</th>
+              <th>工号</th><th>姓名</th><th>性别</th><th>学院</th><th>职称</th>
+              <th>角色权限</th><th>联系电话</th><th>邮箱</th><th>状态</th><th>操作</th>
             </tr>
           </thead>
           <tbody>
@@ -2197,7 +2197,6 @@ watch(
               <td>{{ teacher.gender || '—' }}</td>
               <td class="text-xs">{{ teacher.college || '—' }}</td>
               <td>{{ teacher.title || '—' }}</td>
-              <td>{{ teacher.position || '—' }}</td>
               <td>
                 <div class="eval__role-tags">
                   <span
